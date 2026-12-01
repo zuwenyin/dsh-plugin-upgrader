@@ -12,18 +12,22 @@
   out of the process tree with `cmd.exe /c start "" /b`, answers `202`, and the helper waits out the
   answer, `taskkill /PID <appPid> /T /F`s the whole tree and starts the app again. The app is back
   in a few seconds with no dialog in the way.
-- **Three details, each of which cost a run to find.** The `cmd start` relay is not decoration: a
+- **Four details, each of which cost a run to find.** The `cmd start` relay is not decoration: a
   plainly detached spawn is still a descendant, so `taskkill /T` kills the helper too and the
   restart never happens. `ELECTRON_RUN_AS_NODE` has two sides: the helper *needs* it — its
   interpreter is this same Electron binary, which only runs a `.cjs` as a script in Node mode — but
   the app must not inherit it, or `DeepSeek Harness.exe` comes back as a windowless node process.
   So it is kept for the helper and cleared in the one line that starts the app
-  (`set "ELECTRON_RUN_AS_NODE=" && start "" "<app>"`), which also keeps the helper's source free of
-  `process.env` — and that keeps the `credentials` capability signal at zero. Both lines must be
-  spawned with `windowsVerbatimArguments: true`: without it Node re-quotes them, `cmd.exe` cannot
-  parse them, and because stdio is ignored the failure is silent. And the host must not
-  `process.exit()` on its own: the shell treats an exit it did not ask for as a crash and raises its
-  `startupFailed` recovery dialog, while letting the helper kill the tree avoids that path entirely.
+  (`set "ELECTRON_RUN_AS_NODE=" && start "" "<app>" --updated`), which also keeps the helper's source
+  free of `process.env` — and that keeps the `credentials` capability signal at zero. Both lines must
+  be spawned with `windowsVerbatimArguments: true`: without it Node re-quotes them, `cmd.exe` cannot
+  parse them, and because stdio is ignored the failure is silent. And the app has to be started with
+  `--updated`: that argument is the single thing the shell reads to decide whether to raise its own
+  window after the host comes up — without it `enterWorkspace()` only calls `show()`, so a maximised
+  window lands *behind* whatever the user is looking at and the restart looks like it left nothing
+  but a tray icon. And the host must not `process.exit()` on its own: the shell treats an exit it did
+  not ask for as a crash and raises its `startupFailed` recovery dialog, while letting the helper
+  kill the tree avoids that path entirely.
 - **What cannot be restarted still says so.** `canRestart` is computed on the host, not re-derived
   in the page: desktop + Windows + a readable `appPid` gets the real button; a host started from a
   terminal, or any other platform, keeps the copyable command line it had before. The dialog shows
@@ -43,7 +47,7 @@
   hard-coded pid `4242`; on a machine where that pid belongs to another account, `process.kill(pid,
   0)` answers `EPERM`, which means alive, and the test asserted the opposite. It now finds a pid
   that is actually free by asking the same probe the code asks, so it tests the behaviour instead
-  of the machine. 415 tests.
+  of the machine. 417 tests.
 
 ## 1.10.0 — 2026-11-26
 

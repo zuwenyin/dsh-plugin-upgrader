@@ -16,12 +16,29 @@ export interface RestartTarget {
  */
 export declare const RESTART_DELAY_MS = 1500;
 /**
+ * The argument that makes the shell bring its window to the front.
+ *
+ * The shell only raises the window on start when it is told the launch came
+ * from an update (`raiseAfterUpdate`, set from `process.argv`); otherwise it
+ * shows the window without taking focus, which lands the restarted app behind
+ * whatever the user is looking at — visibly "only in the tray".
+ *
+ * @see {@link launchCommand} for why using it here is honest.
+ */
+export declare const RAISE_ARGUMENT = "--updated";
+/**
  * The `cmd.exe` line that starts the app without Node mode.
  *
  * `set "ELECTRON_RUN_AS_NODE="` and `start` are one command line on purpose:
  * the variable is cleared in the very shell that starts the app, so the app
  * cannot inherit it. Doing it here rather than in the helper is what keeps the
  * environment out of the helper's source.
+ *
+ * `--updated` is passed because the only thing it does in the shell is raise
+ * the window once, and a restart the user just clicked should come back to the
+ * front rather than behind. It is not a lie to the updater: the flag is read in
+ * one place, `raiseAfterUpdate`, which is consumed by `enterWorkspace` and
+ * cleared before the welcome window path.
  *
  * Spawn this with `windowsVerbatimArguments: true`. Without it Node re-quotes
  * the line, `cmd.exe` fails to parse it, and because the relay's stdio is

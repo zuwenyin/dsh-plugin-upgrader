@@ -50,7 +50,8 @@ DSH 自带的插件页能装、能卸、能看已安装列表，但缺两件事�
 - **要重启时真的替你重启** —— 升级结果里带 `restart-required` 时，提示条上多出一个
   「重启 DSH」按钮，点开说明为什么这次改动要等。桌面版（Windows）上点「重启 DSH」就真
   重启：宿主派一个脱离进程树的助手，等这一下应答落地后把整个应用关掉再打开，几秒钟自己
-  回来。命令行启动的宿主没人替它拉起，那种情况给出可复制的原命令，不会假装能重启。手动
+  回来、窗口自己回到前台（拉起时带 `--updated`，那是外壳唯一会去抢焦点的开关）。命令行
+  启动的宿主没人替它拉起，那种情况给出可复制的原命令，不会假装能重启。手动
   重启时页面仍然盯着宿主的 pid，换了进程才刷新页面，而不是让你对着一个不确定的页面猜。
 - **最新版装不了时，给出能装的那个** —— 宿主的兼容性闸门是在 bundle 已经卸下之后才拒绝的，
   所以最新版在你的 DSH 上跑不了时，页面不会只留一行死掉的「升级」：它会算出「高于已装、
@@ -390,7 +391,7 @@ atomic-write: timed out waiting for the writer lock at …/package.json.lock
 | --- | --- | --- |
 | 文件 | **仅 profile 目录** | 读写 `package.json`、写 `package.json.upgrader-journal.json`、读写并短暂持有 `package.json.lock`、向 `pnpm-workspace.yaml` 追加 pnpm 的重试设置并留一份 `.upgrader-bak` 备份。不遍历文件系统，不碰 profile 以外的路径 |
 | 网络（出站） | 配置的 npm 源、GitHub API | 只发 `GET`，见下 |
-| 命令 | **仅在点「重启 DSH」时** | 不跑 pnpm（安装动作交给宿主的 `pluginManager`）。唯一一次 spawn 是重启：写一个脱离进程树的助手脚本，用 `cmd.exe /c` 里那句 `start "" /b` 中继出去，由它 `taskkill` 整个应用再重新拉起。拉起应用的那一行先 `set "ELECTRON_RUN_AS_NODE="`，否则应用会以无界面模式回来。只有 desktop + Windows 会走到这里，其它情况只显示命令让你自己执行 |
+| 命令 | **仅在点「重启 DSH」时** | 不跑 pnpm（安装动作交给宿主的 `pluginManager`）。唯一一次 spawn 是重启：写一个脱离进程树的助手脚本，用 `cmd.exe /c` 里那句 `start "" /b` 中继出去，由它 `taskkill` 整个应用再重新拉起。拉起应用的那一行先 `set "ELECTRON_RUN_AS_NODE="` 并带上 `--updated`：前者不清干净应用会以无界面模式回来，后者不给的话窗口回来是回来了、但排在别的窗口后面。只有 desktop + Windows 会走到这里，其它情况只显示命令让你自己执行 |
 | 凭据 | **无** | 不读 token，不读 `.npmrc`，不做任何认证。私有源依赖 pnpm 自己的配置 |
 
 安装源的选择（`registry` / `customRegistries`）以及重试调参开关（`pnpmTuning`）都由

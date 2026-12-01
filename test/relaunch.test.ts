@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { RESTART_DELAY_MS, helperScript, launchCommand, relayCommand, writeHelper } from '../src/host/relaunch.ts'
+import { RESTART_DELAY_MS, RAISE_ARGUMENT, helperScript, launchCommand, relayCommand, writeHelper } from '../src/host/relaunch.ts'
 
 /**
  * The script the helper would run, for one app.
@@ -51,6 +51,15 @@ test('the app is started through a shell that clears Node mode first', () => {
   assert.ok(cleared >= 0, 'the variable is cleared')
   assert.ok(cleared < started, 'cleared before the app is started')
   assert.ok(line.includes('"C:\\Apps\\DeepSeek Harness.exe"'), 'the exact path is passed through')
+})
+
+test('the app is asked to come back to the front', () => {
+  // Without this the shell shows the window without taking focus, so a restart
+  // the user just clicked lands behind whatever they are looking at and looks
+  // like the app never came back.
+  const line = launchCommand('C:\\Apps\\DeepSeek Harness.exe')
+  const started = line.indexOf('start ""')
+  assert.equal(line.slice(started).trim().endsWith(RAISE_ARGUMENT), true, 'the raise flag follows the app path')
 })
 
 test('the app is launched through exactly that command line', () => {

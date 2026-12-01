@@ -18,7 +18,7 @@
 3. 助手等一会儿（先让 HTTP 应答落地），`taskkill /PID <appPid> /T /F` 干掉整棵树，再重新
    `spawn` 应用可执行文件。整棵树一起走，**不会有任何错误对话框**。
 
-三个不能改的细节，每个都是踩过才知道的：
+四个不能改的细节，每个都是踩过才知道的：
 
 - **必须用 `cmd.exe /c start "" /b <helper>` 中继。** 直接 detached `spawn` 出来的助手仍是宿主的
   子孙，`taskkill /T` 会连它一起杀掉，重启永远不会发生；`start` 把它挂到 `cmd.exe` 名下，
@@ -27,11 +27,18 @@
   模式，这个变量**必须**留着给助手——没有它 `DeepSeek Harness.exe` 不会当脚本跑，助手一行都不
   执行。但它**不能**传给应用，否则得到一个无界面的 node 进程，看起来像「重启之后什么都没了」。
   所以清的是**拉起应用的那一行**：`relayCommand()` 只有 `start "" /b`（保留变量），
-  `launchCommand()` 是 `set "ELECTRON_RUN_AS_NODE=" && start "" "<app>"`（先清再拉）。
+  `launchCommand()` 是 `set "ELECTRON_RUN_AS_NODE=" && start "" "<app>" --updated`（先清再拉）。
   两条都在 `cmd.exe` 里做，于是助手源码里一个 `process.env` 都不用写——**`credentials` 信号
   因此仍然是零命中**（§15）。
   这两行都必须用 `windowsVerbatimArguments: true` spawn：不加的话 Node 会重新加引号，
   `cmd.exe` 解析不了，而 stdio 是忽略的，**失败是静默的**（表现就是「点了没反应」）。
+- **必须带 `--updated` 拉起，否则窗口会「回来但躲在后面」。** 外壳里 `raiseAfterUpdate` 只在
+  `process.argv.includes("--updated")` 时为真，而 `enterWorkspace()` 里只有它为真才
+  `moveTop(); focus()`，否则**只 `show()` 不抢焦点**——新窗口出现在用户正看着的东西后面，
+  看起来就像「重启之后只剩托盘图标」。 `--updated` 在外壳里**只有这一个读取点**，且会被
+  `enterWorkspace` 消费后清掉（welcome 分支先清），所以它不会把应用当成真的刚更新过。
+  这条同时解释了为什么 `taskkill` 之后不能靠「再点一次图标」补救：托盘那条路走
+  `focusPrimaryWindow()`，是有焦点，但那要用户自己去点。
 - **宿主自己不要 `process.exit()`。** 外壳把「非停止状态下的宿主退出」当故障，弹
   `startupFailed` 恢复框；让助手 `taskkill` 整棵树就不会走到那条路。
 
@@ -160,7 +167,7 @@ pid 没变未到点继续等、读不到不算重启、不允许报 deadline 的
 |---|---|
 | `src/index.ts` `GET host` 分支 | `const info = hostInfo()`，`hostInfo()` 定义在 handler 上方，仍用 `Date.now() - Math.round(process.uptime() * 1000)` |
 | `src/index.ts` `POST restart` 分支 | 在 404 兜底之前；批次在跑时 `409 { error: 'busy', id }`（**先**于 `canRestart` 判断）；做不到时 `409 { error: 'restart-unsupported', kind }`，成功 `202 { restarting: true }` |
-| `src/host/relaunch.ts` | `RESTART_DELAY_MS = 1500`、`HANDOVER_MS = 1500`、`HELPER_NAME = 'dsh-plugin-upgrader-restart.cjs'`；`helperScript` / `relayCommand`（保留变量）/ `launchCommand`（清变量）/ `writeHelper` / `startRelauncher` |
+| `src/host/relaunch.ts` | `RESTART_DELAY_MS = 1500`、`HANDOVER_MS = 1500`、`HELPER_NAME = 'dsh-plugin-upgrader-restart.cjs'`、`RAISE_ARGUMENT = '--updated'`；`helperScript` / `relayCommand`（保留变量）/ `launchCommand`（清变量 + 带 `--updated`）/ `writeHelper` / `startRelauncher` |
 | `src/host/hostinfo.ts` | `HostInfo` 增加 `canRestart` / `appPid` / `appPath`；判定在 `buildHostInfo`，可注入 `appPid` / `platform` |
 | `src/client/api.ts` | 新增 `requestRestart()`，紧邻 `readHostInfo()` |
 | `src/client/components/RestartDialog.ts` | `Phase` 增加 `'started'`；新状态 `restart: 'idle'|'asking'|'failed'`、`restartNow()`、`canRestart` |
@@ -172,6 +179,6 @@ pid 没变未到点继续等、读不到不算重启、不允许报 deadline 的
 | `test/hostinfo.test.ts` | 14 | 原 10 条 + `canRestart` 的四种取值（desktop/win32 放行、cli 拒绝、darwin 拒绝、`appPid` 为 0/-1/自身 pid 拒绝） |
 | `test/copy.test.ts` | 4 | 原有 3 条（键对齐、非空、重启说明）+ `restartNow` / `restartStarting` / `restartStarted` / `restartUnsupported` 各自的说法不打架 |
 | `test/restart-dialog.test.ts` | 8 | 未改：`probeVerdict` / `stalledMessage` 的规则与重启方式无关 |
-| `test/relaunch.test.ts` | 8 | 助手脚本：延迟后杀、杀在拉起之前、拉起在 `setTimeout` 里、**源码里没有 `process.env`**、路径按 JSON 转义、`detached`+`unref`；`launchCommand` 先清变量再拉、拉的就是那一行；`relayCommand` 保留变量且用 `start /b`；以及 `writeHelper` 写出的正是这份文本 |
+| `test/relaunch.test.ts` | 9 | 助手脚本：延迟后杀、杀在拉起之前、拉起在 `setTimeout` 里、**源码里没有 `process.env`**、路径按 JSON 转义、`detached`+`unref`；`launchCommand` 先清变量再拉、拉的就是那一行、**结尾必须是 `--updated`**；`relayCommand` 保留变量且用 `start /b`；以及 `writeHelper` 写出的正是这份文本 |
 | `test/restart-route.test.ts` | 2 | `POST restart` 走真路由：批次在跑时 `409 busy` 且带上那个 job 的 id；没有批次时这台机器不是 desktop，回 `409 restart-unsupported` + `kind: 'cli'`，**不 spawn** |
 

@@ -68,7 +68,9 @@ English · [中文](./README.md)
   `restart-required`, the banner grows a "Restart DSH" button that explains why this
   particular change has to wait. On the desktop app (Windows) pressing "Restart DSH"
   really does it: the host sends out a helper that leaves the process tree, waits for the
-  answer to land, then closes the whole app and opens it again, back in a few seconds. A
+  answer to land, then closes the whole app and opens it again, back in a few seconds
+  with its window in front (`--updated` on the start line — the one flag the shell reads
+  before it takes focus). A
   host started from a terminal has nobody to start it again, and that case gets the
   copyable command instead — no pretending. When you restart by hand the page still
   watches the host's pid and reloads only once a different process answers.
@@ -477,7 +479,7 @@ report does not have to read the source to find out.
 | --- | --- | --- |
 | Files | **the profile directory only** | Reads and writes `package.json`, writes `package.json.upgrader-journal.json`, reads and briefly takes `package.json.lock`, appends pnpm's retry settings to `pnpm-workspace.yaml` with a `.upgrader-bak` copy. No filesystem walking, nothing outside the profile |
 | Network (outbound) | the configured npm registry, the GitHub API | `GET` only, see below |
-| Commands | **only when "Restart DSH" is pressed** | No pnpm runs from here (installs go through the host's `pluginManager`). The one spawn is the restart: a helper script is written and sent out of the process tree with `start "" /b` inside a `cmd.exe /c` line, and it kills the whole app and starts it again. The line that starts the app clears `ELECTRON_RUN_AS_NODE` first, or the app would come back headless. Only desktop + Windows gets there; everywhere else shows you the command to run yourself |
+| Commands | **only when "Restart DSH" is pressed** | No pnpm runs from here (installs go through the host's `pluginManager`). The one spawn is the restart: a helper script is written and sent out of the process tree with `start "" /b` inside a `cmd.exe /c` line, and it kills the whole app and starts it again. The line that starts the app clears `ELECTRON_RUN_AS_NODE` first, or the app would come back headless, and passes `--updated`, or the window comes back behind whatever else is open. Only desktop + Windows gets there; everywhere else shows you the command to run yourself |
 | Credentials | **none** | No tokens, no `.npmrc` reads, no authentication. Private registries rely on pnpm's own configuration |
 
 The registry choice (`registry` / `customRegistries`) and the retry-tuning switch
