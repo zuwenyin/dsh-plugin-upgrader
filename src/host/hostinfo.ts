@@ -2,12 +2,12 @@
  * How this host was started, in terms a person can act on.
  *
  * A change the manager reports as `restart-required` can only be finished by
- * restarting the process that refused it, and nothing here can do that to
- * itself: the desktop shell exposes no relaunch channel to a page, and a host
- * started from a terminal has nobody to start it again. What the page *can* do
- * is name the one action that finishes the job, and for that it needs two
- * facts that only the host process has — whether it was started by the desktop
- * app or by a command line, and what that command line was.
+ * restarting the process that refused it. Whether this host can arrange that
+ * itself depends on who started it: under the desktop shell there is an app
+ * around it that `./relaunch.ts` can stop and start again, while a host
+ * started from a terminal has nobody to start it a second time. What the page
+ * needs either way is the same two facts that only the host process has —
+ * whether it was started by the desktop app, and what command line started it.
  *
  * `pid` is the load-bearing half of the answer. Every other field describes the
  * profile, which survives a restart untouched; the pid is the only value that
@@ -19,9 +19,10 @@
 /**
  * Who started this process.
  *
- * `desktop` means the Electron shell owns the lifecycle and the user finishes
- * the restart by quitting and reopening the app; `cli` means the host *is* the
- * terminal command and the user finishes it by running that command again.
+ * `desktop` means the Electron shell owns the lifecycle and this host runs as
+ * its child, which is what lets `POST /restart` stop the shell and start it
+ * again; `cli` means the host *is* the terminal command, and the user finishes
+ * the restart by running that command again.
  */
 export type HostKind = 'desktop' | 'cli'
 
@@ -38,6 +39,17 @@ export interface HostInfo {
   profileDir: string | null
   /** A command line that starts this same host again; empty for `desktop`. */
   command: string
+  /**
+   * Whether `POST /api/plugin-upgrader/restart` will actually restart DSH.
+   *
+   * False for a host started from a terminal: nothing stays behind to start it
+   * again, so the page must keep offering the command instead of a button.
+   */
+  canRestart: boolean
+  /** The desktop shell's pid, when this host has one and can restart it. */
+  appPid: number | null
+  /** The executable that brings that shell back, when there is one. */
+  appPath: string | null
 }
 
 /** The entry point the desktop shell spawns for its host child process. */
@@ -105,6 +117,10 @@ export function buildHostInfo(input: {
   execPath: string
   argv: readonly string[]
   profileDir: string | null
+  /** The process that owns this host, when the platform reports one. */
+  appPid?: number | null
+  /** The platform to judge the restart helper by; defaults to this one. */
+  platform?: string
 }): HostInfo {
   const kind = hostKindOf(input.argv[1] ?? '')
   const profileDir = input.profileDir
@@ -115,6 +131,20 @@ export function buildHostInfo(input: {
           .split(/[\\/]/)
           .filter((segment) => segment !== '')
           .at(-1) ?? null)
+  /**
+   * A restart is only offered where it can be finished: the desktop shell, on
+   * the one platform `./relaunch.ts` can write a helper for, with a parent to
+   * stop that is not this process. Anything else reports `false` and the dialog
+   * keeps to the instructions it printed before.
+   */
+  const appPid = input.appPid ?? null
+  const canRestart =
+    kind === 'desktop' &&
+    (input.platform ?? process.platform) === 'win32' &&
+    appPid !== null &&
+    appPid > 0 &&
+    appPid !== input.pid &&
+    input.execPath !== ''
   return {
     pid: input.pid,
     startedAt: input.startedAt,
@@ -122,5 +152,8 @@ export function buildHostInfo(input: {
     profileName,
     profileDir,
     command: relaunchCommand(input.execPath, input.argv, kind),
+    canRestart,
+    appPid: canRestart ? appPid : null,
+    appPath: canRestart ? input.execPath : null,
   }
 }

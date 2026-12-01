@@ -66,8 +66,7 @@ Store 按 `files` 找**固定 commit** 里的 `./lib/index.js`，找不到就判
 [详证](docs/rules/15-capability-declaration.md)
 
 ## 16. 「需要重启」要给出一条能完成重启的路，而不是一句话
-页面做不到重启宿主，文案里**不许**说它能。按钮由 `application === 'restart-required'` 决定，**不要**改看 `banner.tone === 'warn'`。desktop → 退出再打开；cli → 给出那条命令行；桌面版**故意不给命令**。pid 现算不缓存，变了才算重启；**两分钟是「不再声称在等」不是「停止等待」**。
-**关掉对话框必须停掉轮询**。刷新走 `reloadWhenBootDocumentFresh`（§4）。**两种「卡住了」不能合并成一句**。 [详证](docs/rules/16-restart.md)
+**能真重启就真做**（desktop+Windows 走宿主 `POST restart`），**做不到就别许诺**：按钮看 `canRestart`，cli 只给命令。按钮由 `application === 'restart-required'` 决定，**不要**改看 `banner.tone === 'warn'`。pid 现算不缓存，变了才算重启；**两分钟是「不再声称在等」不是「停止等待」**。**关掉对话框必须停掉轮询**。刷新走 `reloadWhenBootDocumentFresh`（§4）。**两种「卡住了」不能合并一句**。 [详证](docs/rules/16-restart.md)
 
 ## 17. 一次没答上来不等于宿主重启了
 **判据是「连续」不是「累计」**：`WATCH_MISS_LIMIT = 4`，一次成功就清零，**不要**改成累计；测试必须能红。`fetch` 的 reject 也要收住，否则整批被判失联。`delay` 是注入项（测试传 `nowait`），**不要**改成真实 `setTimeout`。 [详证](docs/rules/17-watch.md)

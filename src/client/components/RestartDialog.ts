@@ -1,13 +1,12 @@
 /**
  * The dialog behind the banner's restart button.
  *
- * It cannot restart anything, and it says so: a plugin page has no channel to
- * the process that would have to exit. The desktop shell keeps relaunch in its
- * main process and exposes no IPC for it, and a host started from a terminal
- * has nobody to start it again. So the dialog does the two things a page *can*
- * do — name the exact action that finishes the restart, and notice when it has
- * happened — instead of showing a button that would quietly reload the page and
- * leave the change unapplied.
+ * Under the desktop shell it restarts DSH for real: the host stops the app from
+ * outside and starts it again (`../host/relaunch.ts`), because a page has no
+ * channel to the process that would have to exit. Everywhere else — a host
+ * started from a terminal, or a platform whose helper the host does not write —
+ * it falls back to what it always did: name the exact action that finishes the
+ * restart, and notice when it has happened.
  *
  * The pid from `GET /api/plugin-upgrader/host` is what makes the second part
  * work: it is the one value that changes when the process is replaced, and the
@@ -15,9 +14,10 @@
  *
  * @module dsh-plugin-upgrader/client/components/RestartDialog
  */
-import { readHostInfo } from '../api.ts'
+import { readHostInfo, requestRestart } from '../api.ts'
 import { reloadWhenBootDocumentFresh } from '../boot.ts'
 import { getH, getReact } from '../env.ts'
+import { isRequestFailure } from '../format.ts'
 import type { HostInfo, T } from '../types.ts'
 
 /** How often the page asks whether the host came back. */
@@ -32,7 +32,17 @@ const PROBE_MS = 1000
 const WAIT_LIMIT_MS = 120_000
 
 /** What the dialog is doing. */
-type Phase = 'loading' | 'ready' | 'failed' | 'waiting' | 'idle' | 'stalled'
+type Phase = 'loading' | 'ready' | 'failed' | 'waiting' | 'idle' | 'stalled' | 'started'
+
+/**
+ * The message of a thrown value, for the one line that shows it.
+ *
+ * @param error - whatever the request rejected with.
+ * @returns its message, or the value as a string.
+ */
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
 
 /**
  * What a stalled wait should say.
@@ -110,6 +120,24 @@ export function RestartDialog(props: RestartDialogProps): unknown {
   const [phase, setPhase] = React.useState<Phase>('loading')
   const [problem, setProblem] = React.useState('')
   const [copied, setCopied] = React.useState(false)
+  /**
+   * The restart the user asked for, if they asked for one.
+   *
+   * `'asking'` covers the round trip to a host that is about to disappear, so a
+   * second click cannot queue a second kill. `'failed'` keeps the button
+   * pressable again; what went wrong is in `restartFailure`.
+   */
+  const [restart, setRestart] = React.useState<'idle' | 'asking' | 'failed'>('idle')
+  /**
+   * What to tell the user when the restart was refused, already phrased.
+   *
+   * Kept separate from `problem` because that one is host text printed verbatim
+   * for a stalled wait, while this is one of two sentences this dialog owns:
+   * an upgrade is running (wait for it) or the helper did not start (the
+   * message says why). Phrasing it here rather than at render time keeps the
+   * translation call out of the render path where `busy` is no longer known.
+   */
+  const [restartFailure, setRestartFailure] = React.useState<string | null>(null)
   /**
    * The poll timer, held in a ref so it outlives re-renders and can be cleared
    * from the unmount effect. Without it a dialog closed mid-wait would keep
@@ -275,6 +303,41 @@ export function RestartDialog(props: RestartDialogProps): unknown {
       })
   }, [host?.command])
 
+  /**
+   * Stop the app and start it again.
+   *
+   * The host does the work (`../../host/relaunch.ts`): it answers first and
+   * kills second, so a resolved request means the restart is under way, not that
+   * it finished. The page cannot watch it finish — the app it is running in is
+   * the thing being stopped, and the window comes back on a new port — so this
+   * says it started rather than promising a wait it cannot win.
+   *
+   * The wait is stopped first: its timer would otherwise keep asking a host that
+   * is deliberately dying and could reload this page mid-restart.
+   *
+   * A refusal is kept in its own state, not in `problem`: `problem` belongs to
+   * the stalled wait and is printed verbatim there, while a refusal has to be
+   * phrased by this dialog. "An upgrade is running" and "the helper could not
+   * start" are different sentences, and the user can only act on the first.
+   */
+  const restartNow = React.useCallback(() => {
+    stop()
+    setProblem('')
+    setRestartFailure(null)
+    setRestart('asking')
+    setPhase('waiting')
+    void requestRestart()
+      .then(() => {
+        setPhase('started')
+      })
+      .catch((error: unknown) => {
+        setRestart('failed')
+        setPhase('ready')
+        const busy = isRequestFailure(error) && error.body?.error === 'busy'
+        setRestartFailure(busy ? t('restartBusy') : t('restartFailed', messageOf(error)))
+      })
+  }, [stop, t])
+
   React.useEffect(() => {
     const onKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') onClose()
@@ -286,6 +349,20 @@ export function RestartDialog(props: RestartDialogProps): unknown {
   }, [onClose])
 
   const desktop = host?.kind === 'desktop'
+  /**
+   * Whether this host can restart itself, as opposed to only explaining how.
+   *
+   * Gated on the field the host computed rather than on `desktop`: under a
+   * platform or a launch shape whose helper the host does not write, a button
+   * here would be refused on click, and the reason is only knowable host-side.
+   */
+  const canRestart = host?.canRestart === true
+  /**
+   * Only the round trip disables the button: once the host has answered, the
+   * restart is under way but not confirmed, and a page that cannot see the app
+   * come back must not lock the user out of trying again if it never does.
+   */
+  const restarting = restart === 'asking'
 
   return h(
     'div',
@@ -313,6 +390,8 @@ export function RestartDialog(props: RestartDialogProps): unknown {
         ? h('p', { className: 'dsh-pu-hint' }, t('restartLoadFailed', problem))
         : null,
 
+      canRestart ? h('p', { className: 'dsh-pu-hint' }, t('restartDesktopWarn')) : null,
+
       desktop
         ? h('p', { className: 'dsh-pu-hint' }, t('restartDesktopHint'))
         : host === undefined
@@ -339,17 +418,33 @@ export function RestartDialog(props: RestartDialogProps): unknown {
         : h('p', { className: 'dsh-pu-hint' }, t('restartPid', host.pid, host.profileName ?? '—')),
 
       phase === 'waiting' ? h('p', { className: 'dsh-pu-hint' }, t('restartWaiting')) : null,
+      phase === 'started' ? h('p', { className: 'dsh-pu-hint' }, t('restartStarted')) : null,
       phase === 'idle' ? h('p', { className: 'dsh-pu-hint' }, t('restartIdle')) : null,
       phase === 'stalled' ? h('p', { className: 'dsh-pu-hint' }, stalledMessage(problem, t)) : null,
+      restart === 'failed' && restartFailure !== null
+        ? h('p', { className: 'dsh-pu-hint is-err' }, restartFailure)
+        : null,
 
       h(
         'div',
         { className: 'dsh-pu-src-foot' },
+        canRestart
+          ? h(
+              'button',
+              {
+                type: 'button',
+                className: 'dsh-pu-btn is-primary is-tiny',
+                onClick: restartNow,
+                disabled: restarting || phase === 'loading' || phase === 'failed',
+              },
+              restart === 'asking' ? t('restartStarting') : t('restartNow'),
+            )
+          : null,
         h(
           'button',
           {
             type: 'button',
-            className: 'dsh-pu-btn is-primary is-tiny',
+            className: canRestart ? 'dsh-pu-btn is-ghost is-tiny' : 'dsh-pu-btn is-primary is-tiny',
             onClick: checkAgain,
             /**
              * The wait starts on its own, so pressing this is never required.

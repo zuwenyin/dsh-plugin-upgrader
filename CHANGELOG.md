@@ -1,5 +1,50 @@
 # Changelog
 
+## 1.11.0 — 2026-12-01
+
+- **The "Restart DSH" button now restarts DSH.** Until now the dialog could only explain: the page
+  has no channel to the desktop shell (its `createProductApi()` exposes file actions, the browser,
+  file drag, device info, the keyboard, shortcuts and updates — no restart, no quit), and the host
+  entry point accepts only `starting|ready|platform-session|shutdown-complete|fatal|update-tasks|`
+  `file-drag-resource|quit-inspection`. So the previous release was honest about doing nothing, and
+  that is what it did. The way through is not the shell: the host is the Electron main process's
+  child, so it can end itself. `POST /api/plugin-upgrader/restart` writes a helper script, sends it
+  out of the process tree with `cmd.exe /c start "" /b`, answers `202`, and the helper waits out the
+  answer, `taskkill /PID <appPid> /T /F`s the whole tree and starts the app again. The app is back
+  in a few seconds with no dialog in the way.
+- **Three details, each of which cost a run to find.** The `cmd start` relay is not decoration: a
+  plainly detached spawn is still a descendant, so `taskkill /T` kills the helper too and the
+  restart never happens. `ELECTRON_RUN_AS_NODE` has two sides: the helper *needs* it — its
+  interpreter is this same Electron binary, which only runs a `.cjs` as a script in Node mode — but
+  the app must not inherit it, or `DeepSeek Harness.exe` comes back as a windowless node process.
+  So it is kept for the helper and cleared in the one line that starts the app
+  (`set "ELECTRON_RUN_AS_NODE=" && start "" "<app>"`), which also keeps the helper's source free of
+  `process.env` — and that keeps the `credentials` capability signal at zero. Both lines must be
+  spawned with `windowsVerbatimArguments: true`: without it Node re-quotes them, `cmd.exe` cannot
+  parse them, and because stdio is ignored the failure is silent. And the host must not
+  `process.exit()` on its own: the shell treats an exit it did not ask for as a crash and raises its
+  `startupFailed` recovery dialog, while letting the helper kill the tree avoids that path entirely.
+- **What cannot be restarted still says so.** `canRestart` is computed on the host, not re-derived
+  in the page: desktop + Windows + a readable `appPid` gets the real button; a host started from a
+  terminal, or any other platform, keeps the copyable command line it had before. The dialog shows
+  the restart button only when the host said it can, so the page can never promise more than the
+  host will do — the mismatch that turns into a bare `409` in front of a user.
+- **The page stops promising to watch a restart it will not survive.** The desktop host binds an
+  ephemeral port (`4672` before one restart, `10951` after), so the old page is dead the moment the
+  new host comes up. After a successful request the dialog says the restart is under way instead of
+  claiming to poll for the new pid; the pid-watching path stays for the manual, command-line case
+  where it is still the only signal there is.
+- **A restart never interrupts a batch.** Stopping the app while pnpm is writing leaves the profile
+  half installed — recoverable from the journal, but the upgrade the user was waiting for is gone.
+  `POST restart` therefore asks `activeJob()` first and answers `409 { error: 'busy', id }`, and the
+  dialog says "an upgrade is running, wait for it" rather than the generic failure line. That check
+  runs before the `canRestart` one: waiting is the only answer the user can act on.
+- **A test that failed for a reason of the machine it ran on.** The writer-lock leftover test
+  hard-coded pid `4242`; on a machine where that pid belongs to another account, `process.kill(pid,
+  0)` answers `EPERM`, which means alive, and the test asserted the opposite. It now finds a pid
+  that is actually free by asking the same probe the code asks, so it tests the behaviour instead
+  of the machine. 415 tests.
+
 ## 1.10.0 — 2026-11-26
 
 - **A selection can now be uninstalled as well as upgraded, and uninstalling asks first.** The

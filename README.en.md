@@ -64,12 +64,14 @@ English · [中文](./README.md)
   built-in sources, the ones `pluginManager` is configured with, and the ones you added.
   Built-ins cannot be edited or deleted; your own can. Every row can be tested on its
   own, and so can the source currently in use.
-- **It tells you how to restart when a restart is needed** — when a result comes back
-  `restart-required`, the banner grows a "Restart DSH" button. It explains why this
-  particular change has to wait and gives the one action that actually finishes the
-  restart for the way you started the host: quit and reopen the desktop app, or paste
-  back the command a terminal start used. After you confirm, it watches the host's pid
-  and reloads only once a different process answers, instead of leaving you guessing.
+- **It restarts for you when a restart is needed** — when a result comes back
+  `restart-required`, the banner grows a "Restart DSH" button that explains why this
+  particular change has to wait. On the desktop app (Windows) pressing "Restart DSH"
+  really does it: the host sends out a helper that leaves the process tree, waits for the
+  answer to land, then closes the whole app and opens it again, back in a few seconds. A
+  host started from a terminal has nobody to start it again, and that case gets the
+  copyable command instead — no pretending. When you restart by hand the page still
+  watches the host's pid and reloads only once a different process answers.
 - **When the newest release cannot run here, it names the one that can** — the host's
   compatibility gate speaks only after the bundle has already been taken down, so a
   `latest` your DSH refuses must never turn the row into a dead button. The tab computes
@@ -275,6 +277,7 @@ host half:
 | `GET /api/plugin-upgrader/job?id=…` | poll progress, current phase, elapsed time, per-plugin results and the live log |
 | `POST /api/plugin-upgrader/cancel` | abort the step in flight, whichever install is running |
 | `GET /api/plugin-upgrader/host` | this process's pid and how it was started, for the "restart DSH" dialog |
+| `POST /api/plugin-upgrader/restart` | restart DSH (desktop, Windows): `202 { restarting: true }`, `409 { error: 'busy', id }` while a batch is running, or `409 { error: 'restart-unsupported', kind }` when this host cannot be restarted from here |
 
 Every route is loopback-only: a batch installs packages, so a paired remote device
 or a cross-site page must never reach it.
@@ -474,7 +477,7 @@ report does not have to read the source to find out.
 | --- | --- | --- |
 | Files | **the profile directory only** | Reads and writes `package.json`, writes `package.json.upgrader-journal.json`, reads and briefly takes `package.json.lock`, appends pnpm's retry settings to `pnpm-workspace.yaml` with a `.upgrader-bak` copy. No filesystem walking, nothing outside the profile |
 | Network (outbound) | the configured npm registry, the GitHub API | `GET` only, see below |
-| Commands | **none** | No `child_process`, no spawned processes; installs go through the host's `pluginManager` |
+| Commands | **only when "Restart DSH" is pressed** | No pnpm runs from here (installs go through the host's `pluginManager`). The one spawn is the restart: a helper script is written and sent out of the process tree with `start "" /b` inside a `cmd.exe /c` line, and it kills the whole app and starts it again. The line that starts the app clears `ELECTRON_RUN_AS_NODE` first, or the app would come back headless. Only desktop + Windows gets there; everywhere else shows you the command to run yourself |
 | Credentials | **none** | No tokens, no `.npmrc` reads, no authentication. Private registries rely on pnpm's own configuration |
 
 The registry choice (`registry` / `customRegistries`) and the retry-tuning switch
@@ -497,7 +500,7 @@ service) it falls back to "does the working directory look like a profile" — i
 | `https://registry.npmjs.org/{package}` | only when the configured registry is not the official one: an extra upstream check that reports a lagging mirror | an unreadable upstream means "no gap", never "everything is missing" |
 | `https://api.github.com/repos/{owner}/{repo}/tags?per_page=100` | tag list, to decide whether a version can link to `releases/tag/v…` (30 minute cache, 8 second timeout) | falls back to the `releases` list; never guesses a tag that 404s |
 | `{the address being tested}/-/ping` and its root | *Test* in the Registry dialog probes both **concurrently**, first 2xx wins (5 s budget for the whole probe) | reports the most specific reason: status code first, then timeout, then the raw network error |
-| the local DSH web server | the plugin's own five `/api/plugin-upgrader/*` routes | — |
+| the local DSH web server | the plugin's own six `/api/plugin-upgrader/*` routes | — |
 
 The default registry is whatever pnpm is configured with (usually `.npmrc`); the
 **Registry** button on the Versions tab switches to the official registry, mainland

@@ -200,6 +200,12 @@ export interface HostInfo {
   profileDir: string | null
   /** A command line that starts this host again; empty when there is none. */
   command: string
+  /** Whether the host can restart DSH itself, or only explain how. */
+  canRestart: boolean
+  /** The desktop app's pid, when the host can restart it. */
+  appPid: number | null
+  /** The executable that brings that app back, when there is one. */
+  appPath: string | null
 }
 
 /** Best-effort translator: a locale binding, or the built-in copy. */

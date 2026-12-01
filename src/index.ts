@@ -11,9 +11,11 @@
  *   POST /api/plugin-upgrader/cancel        stop the in-flight step
  *   POST /api/plugin-upgrader/registry/test is one registry reachable right now?
  *   GET  /api/plugin-upgrader/host          this process's pid and how to restart it
+ *   POST /api/plugin-upgrader/restart       restart DSH (desktop, Windows only)
  *
  * Every route is loopback-only: a batch installs packages, so a paired remote
- * device or a cross-site page must never reach it.
+ * device or a cross-site page must never reach it. The restart route is
+ * loopback-only for the same reason the others are — it stops the application.
  *
  * Upgrade semantics follow the profile manager itself: a different version of
  * an already-installed package is a removal plus an installation, because
@@ -34,8 +36,9 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { savedPnpmTuning, savedRegistry, type UpgraderConfig } from './host/config.ts'
 import { writeJson, isLoopbackRequest, readJsonBody } from './host/http.ts'
-import { buildHostInfo } from './host/hostinfo.ts'
+import { buildHostInfo, type HostInfo } from './host/hostinfo.ts'
 import { buildOverview } from './host/overview.ts'
+import { RESTART_DELAY_MS, startRelauncher } from './host/relaunch.ts'
 import { removeStep, runStep, validateStep, type InstallGuard, type StepOutcome } from './host/install.ts'
 import { profileDirFrom, recoverPendingDrops, setProfileDir } from './host/manifest.ts'
 import { applyTuning, type TuningResult } from './host/pnpm-tuning.ts'
@@ -480,6 +483,28 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
   }
 
   /**
+   * This process, described the way the page needs it.
+   *
+   * Built fresh on every call and never cached: a page that polls this after
+   * asking for a restart is comparing the pid it saw before against the one
+   * answering now, and a cached value would make a real restart look like a
+   * hang. `appPid` is the parent process — under the desktop shell that is the
+   * application, and it is also the thing a restart has to stop.
+   *
+   * @returns what `GET /host` answers with and `POST /restart` decides from.
+   */
+  const hostInfo = (): HostInfo =>
+    buildHostInfo({
+      pid: process.pid,
+      startedAt: Date.now() - Math.round(process.uptime() * 1000),
+      execPath: process.execPath,
+      argv: process.argv,
+      profileDir: profileDirFrom() ?? null,
+      appPid: process.ppid,
+      platform: process.platform,
+    })
+
+  /**
    * One dispatcher for every route under the prefix.
    *
    * @param req - the request.
@@ -664,24 +689,7 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
         return
       }
       if (req.method === 'GET' && route === 'host') {
-        /*
-         * The pid is answered fresh on every call, never cached: a page that
-         * polls this after telling the user to restart is comparing the pid it
-         * saw before against the one answering now, and a cached value would
-         * make a real restart look like a hang.
-         */
-        const startedAt = Date.now() - Math.round(process.uptime() * 1000)
-        writeJson(
-          res,
-          200,
-          buildHostInfo({
-            pid: process.pid,
-            startedAt,
-            execPath: process.execPath,
-            argv: process.argv,
-            profileDir: profileDirFrom() ?? null,
-          }),
-        )
+        writeJson(res, 200, hostInfo())
         return
       }
       if (req.method === 'POST' && route === 'registry/test') {
@@ -697,6 +705,53 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
          * one the user just typed and has not saved yet.
          */
         writeJson(res, 200, await probeRegistry(address))
+        return
+      }
+      if (req.method === 'POST' && route === 'restart') {
+        /*
+         * A batch in flight is the one reason not to restart right now: pnpm is
+         * mid-write, and killing the app under it is how a profile ends up with
+         * half an install. The journal would recover it on the next start, but
+         * a restart that quietly breaks the thing the user was waiting for is
+         * worse than one that says "wait a moment".
+         */
+        const running = activeJob()
+        if (running !== undefined) {
+          writeJson(res, 409, { error: 'busy', id: running.id })
+          return
+        }
+        /*
+         * Start the helper first, answer second — in that order, because the
+         * answer only means something if there is something to wait for. A
+         * failed spawn is the one case worth a status code: the page must not
+         * then sit there waiting for a restart that never began.
+         */
+        const info = hostInfo()
+        if (!info.canRestart || info.appPid === null || info.appPath === null) {
+          writeJson(res, 409, { error: 'restart-unsupported', kind: info.kind })
+          return
+        }
+        try {
+          startRelauncher({
+            appPid: info.appPid,
+            appPath: info.appPath,
+            delayMs: RESTART_DELAY_MS,
+          })
+        } catch (error) {
+          writeJson(res, 500, {
+            error: error instanceof Error ? error.message : String(error),
+          })
+          return
+        }
+        /*
+         * The answer has to leave before the app goes away, so the helper waits
+         * a couple of seconds before it stops anything. This process is *not*
+         * exited here: the shell treats a host that exits on its own as a
+         * failure and puts an error dialog on screen, and the helper is about
+         * to stop the whole tree anyway — waiting for that keeps the restart
+         * quiet instead of showing the user a crash they did not have.
+         */
+        writeJson(res, 202, { restarting: true })
         return
       }
       writeJson(res, 404, { error: 'not-found' })

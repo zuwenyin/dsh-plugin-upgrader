@@ -1,7 +1,60 @@
 # 16 「需要重启」要给出一条能完成重启的路 —— AGENTS.md §16 的详证
 
 > 判据在 [`AGENTS.md`](../../AGENTS.md) 第 16 条；这里是它的详证页：为什么、当年怎么坏的、
-> 完整行号清单。下面的「原文」是 2026-11-04 拆分层时的原样存档，一字未删。
+> 完整行号清单。下面的「原文」是 2026-11-04 拆分层时的原样存档，一字未删；**它对「页面做不到
+> 重启」的判断已被 2026-12-01 的实现取代**，见下一节。
+
+## 现行契约（2026-12-01：按钮真的会重启）
+
+原文说「页面做不到」，那在当时是对的：桌面壳把 `relaunch` 放在主进程里，且
+`desktop-product` 的 `createProductApi()` 只暴露
+`protocolVersion / fileActions / browser / fileDrag / deviceInfo / keyboard / shortcuts / updates`
+——**没有任何 restart/quit 通道**，`dsh-desktop-host` 收的 IPC 也只有
+`starting|ready|platform-session|shutdown-complete|fatal|update-tasks|file-drag-resource|quit-inspection`。
+所以页面永远调不到外壳的重启。**但宿主自己能结束自己**，这条通道不需要改外壳：
+
+1. 宿主（DSH 后端）是 Electron 主进程的**子进程**，桌面版的 `process.ppid` 就是应用主进程。
+2. `POST /api/plugin-upgrader/restart` 写一个 detached 助手中继出去，立刻回 `202`。
+3. 助手等一会儿（先让 HTTP 应答落地），`taskkill /PID <appPid> /T /F` 干掉整棵树，再重新
+   `spawn` 应用可执行文件。整棵树一起走，**不会有任何错误对话框**。
+
+三个不能改的细节，每个都是踩过才知道的：
+
+- **必须用 `cmd.exe /c start "" /b <helper>` 中继。** 直接 detached `spawn` 出来的助手仍是宿主的
+  子孙，`taskkill /T` 会连它一起杀掉，重启永远不会发生；`start` 把它挂到 `cmd.exe` 名下，
+  才有命活到动手的时候。
+- **`ELECTRON_RUN_AS_NODE` 的账要分两头算，不能一刀切。** 宿主就是 Electron 可执行文件的 Node
+  模式，这个变量**必须**留着给助手——没有它 `DeepSeek Harness.exe` 不会当脚本跑，助手一行都不
+  执行。但它**不能**传给应用，否则得到一个无界面的 node 进程，看起来像「重启之后什么都没了」。
+  所以清的是**拉起应用的那一行**：`relayCommand()` 只有 `start "" /b`（保留变量），
+  `launchCommand()` 是 `set "ELECTRON_RUN_AS_NODE=" && start "" "<app>"`（先清再拉）。
+  两条都在 `cmd.exe` 里做，于是助手源码里一个 `process.env` 都不用写——**`credentials` 信号
+  因此仍然是零命中**（§15）。
+  这两行都必须用 `windowsVerbatimArguments: true` spawn：不加的话 Node 会重新加引号，
+  `cmd.exe` 解析不了，而 stdio 是忽略的，**失败是静默的**（表现就是「点了没反应」）。
+- **宿主自己不要 `process.exit()`。** 外壳把「非停止状态下的宿主退出」当故障，弹
+  `startupFailed` 恢复框；让助手 `taskkill` 整棵树就不会走到那条路。
+
+能做与不能做，**如实分档，不许含糊**：
+
+| 情形 | `canRestart` | 页面给什么 |
+|---|---|---|
+| desktop + Windows + 拿得到 `appPid` | `true` | 「重启 DSH」按钮，点了就真重启 |
+| cli（终端启动） | `false` | 当初那条命令行 |
+| 非 Windows、或读不到 `appPid` | `false` | 同上，按 cli 处理 |
+
+`canRestart` 在**宿主**算好（`hostinfo.ts` 的 `buildHostInfo`），页面只看这个字段，不要自己拿
+`kind` 再推一遍——两份判断迟早会不一致，而不一致的那天就是「页面说能、宿主 409」。
+
+重启会换端口（宿主绑的是临时端口，实测 `4672` → `10951`），所以旧页面在重启后**必然作废**：
+`requestRestart()` 成功后就报「已经开始了」，**不要**许诺「我盯着它回来」——那条路留给
+cli 的手动重启（pid 轮询仍然照着原文跑）。
+
+**批次在跑时不重启**：`POST restart` 先问 `activeJob()`，有活批就回 `409 { error: 'busy', id }`。
+pnpm 正在写盘的时候把应用杀掉，profile 会停在装了一半的状态；journal 能在下次启动时收拾，
+可用户等的那一批已经白等了。这个判断**排在 `canRestart` 之前**——"等一下" 是用户唯一能自己
+解决的那一个，先说它。页面把 `busy` 和「起不来」分成两句话（`copy.ts` 的 `restartBusy` 与
+`restartFailed`），**不要**合并：一句是等，一句是坏了。
 
 ## 原文（2026-11-04 快照）
 
@@ -43,6 +96,8 @@
   只有 `problem` 为空才用 `restartStillOld`——把「宿主已重启」说成「还没换新进程」
   会把人引到错误的方向。
 - 文案里不许说页面能重启宿主（`copy.ts` 的 `restartBody` 中英都写明了做不到）。
+  > **2026-12-01 已作废**：desktop + Windows 现在真的会重启，`restartBody` 已改写。
+  > 仍然成立的是它的反面：**做不到的情形（cli / 非 Windows）不许许诺**，见「现行契约」分档表。
 
 **代码：** `src/host/hostinfo.ts`、`src/index.ts:477`、`src/client/api.ts` `readHostInfo`、
 `src/client/components/RestartDialog.ts`、`src/client/components/Tab.ts:98`、`src/client/copy.ts`
@@ -94,3 +149,29 @@ deadline 只报告不终止）。
 `test/restart-dialog.test.ts` 的 8 条正是原文点名的那 8 种情形：无理由时归咎旧进程、
 有理由时保留理由、空白理由不算理由、pid 变了多晚都算重启、pid 没变且过点转 idle、
 pid 没变未到点继续等、读不到不算重启、不允许报 deadline 的等待永不放弃。
+
+---
+
+## 行号校对（2026-12-01，重启功能落地后）
+
+上一节的表**只在原样保留的语境里成立**；本轮加了路由与文件，行号整体后移，以下为准。
+
+| 位置 | 实际 |
+|---|---|
+| `src/index.ts` `GET host` 分支 | `const info = hostInfo()`，`hostInfo()` 定义在 handler 上方，仍用 `Date.now() - Math.round(process.uptime() * 1000)` |
+| `src/index.ts` `POST restart` 分支 | 在 404 兜底之前；批次在跑时 `409 { error: 'busy', id }`（**先**于 `canRestart` 判断）；做不到时 `409 { error: 'restart-unsupported', kind }`，成功 `202 { restarting: true }` |
+| `src/host/relaunch.ts` | `RESTART_DELAY_MS = 1500`、`HANDOVER_MS = 1500`、`HELPER_NAME = 'dsh-plugin-upgrader-restart.cjs'`；`helperScript` / `relayCommand`（保留变量）/ `launchCommand`（清变量）/ `writeHelper` / `startRelauncher` |
+| `src/host/hostinfo.ts` | `HostInfo` 增加 `canRestart` / `appPid` / `appPath`；判定在 `buildHostInfo`，可注入 `appPid` / `platform` |
+| `src/client/api.ts` | 新增 `requestRestart()`，紧邻 `readHostInfo()` |
+| `src/client/components/RestartDialog.ts` | `Phase` 增加 `'started'`；新状态 `restart: 'idle'|'asking'|'failed'`、`restartNow()`、`canRestart` |
+
+### 守卫的条数复核（2026-12-01）
+
+| 文件 | 条数 | 覆盖 |
+|---|---|---|
+| `test/hostinfo.test.ts` | 14 | 原 10 条 + `canRestart` 的四种取值（desktop/win32 放行、cli 拒绝、darwin 拒绝、`appPid` 为 0/-1/自身 pid 拒绝） |
+| `test/copy.test.ts` | 4 | 原有 3 条（键对齐、非空、重启说明）+ `restartNow` / `restartStarting` / `restartStarted` / `restartUnsupported` 各自的说法不打架 |
+| `test/restart-dialog.test.ts` | 8 | 未改：`probeVerdict` / `stalledMessage` 的规则与重启方式无关 |
+| `test/relaunch.test.ts` | 8 | 助手脚本：延迟后杀、杀在拉起之前、拉起在 `setTimeout` 里、**源码里没有 `process.env`**、路径按 JSON 转义、`detached`+`unref`；`launchCommand` 先清变量再拉、拉的就是那一行；`relayCommand` 保留变量且用 `start /b`；以及 `writeHelper` 写出的正是这份文本 |
+| `test/restart-route.test.ts` | 2 | `POST restart` 走真路由：批次在跑时 `409 busy` 且带上那个 job 的 id；没有批次时这台机器不是 desktop，回 `409 restart-unsupported` + `kind: 'cli'`，**不 spawn** |
+

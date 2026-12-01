@@ -243,6 +243,27 @@ export async function readHostInfo(): Promise<HostInfo> {
 }
 
 /**
+ * Ask the host to restart DSH.
+ *
+ * The host stops the desktop app from outside and starts it again, because a
+ * page cannot: see `../host/relaunch.ts`. It answers before it acts, so a
+ * resolved call means the restart is under way, not that it finished — the
+ * dialog watches the pid for that.
+ *
+ * @returns when the host has started the restart.
+ * @throws a {@link RequestFailure} the host refused it (`restart-unsupported`
+ *   when it was started from a terminal, `busy` while an upgrade is running) or
+ *   could not start the helper.
+ */
+export async function requestRestart(): Promise<void> {
+  const response = await fetch(`${API}/restart`, {
+    method: 'POST',
+    credentials: 'same-origin',
+  })
+  await readJson<{ restarting?: boolean }>(response)
+}
+
+/**
  * Summarize a settled job for the banner.
  *
  * @param settled - the finished snapshot.

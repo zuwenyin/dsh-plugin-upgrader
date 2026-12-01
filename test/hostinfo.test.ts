@@ -93,3 +93,68 @@ test('an unknown profile directory is reported, not guessed', () => {
   assert.equal(info.profileDir, null)
   assert.equal(info.profileName, null)
 })
+
+test('the desktop shell is offered a restart with the app it has to stop', () => {
+  const info = buildHostInfo({
+    pid: 500,
+    startedAt: 0,
+    execPath: 'D:\\App\\DeepSeek Harness.exe',
+    argv: ['exe', DESKTOP_ENTRY],
+    profileDir: 'D:\\dsh\\profiles\\desktop',
+    appPid: 400,
+    platform: 'win32',
+  })
+  assert.equal(info.canRestart, true)
+  assert.equal(info.appPid, 400)
+  assert.equal(info.appPath, 'D:\\App\\DeepSeek Harness.exe')
+})
+
+test('a terminal host is told to use the command, not offered a button', () => {
+  // Nothing outside the desktop shell knows to start this again, and the app pid
+  // it would kill is a terminal's, not an app's.
+  const info = buildHostInfo({
+    pid: 500,
+    startedAt: 0,
+    execPath: '/usr/bin/node',
+    argv: ['node', CLI_ENTRY],
+    profileDir: null,
+    appPid: 400,
+    platform: 'win32',
+  })
+  assert.equal(info.canRestart, false)
+  assert.equal(info.appPid, null)
+  assert.equal(info.appPath, null)
+})
+
+test('a platform whose helper the host does not write is not offered a restart', () => {
+  // The helper is Windows-specific: `taskkill` and `start /b` are the whole
+  // mechanism, and a promise the host cannot keep would be refused on click.
+  const info = buildHostInfo({
+    pid: 500,
+    startedAt: 0,
+    execPath: '/opt/dsh/DeepSeek Harness',
+    argv: ['dsh', DESKTOP_ENTRY],
+    profileDir: null,
+    appPid: 400,
+    platform: 'darwin',
+  })
+  assert.equal(info.canRestart, false)
+  assert.equal(info.appPid, null)
+})
+
+test('a host with no parent process is not asked to kill one', () => {
+  // `process.ppid` is 0 or the host's own pid on some start shapes; killing that
+  // would be killing this process or nothing at all.
+  for (const appPid of [0, -1, 500]) {
+    const info = buildHostInfo({
+      pid: 500,
+      startedAt: 0,
+      execPath: 'C:\\App\\DeepSeek Harness.exe',
+      argv: ['exe', DESKTOP_ENTRY],
+      profileDir: null,
+      appPid,
+      platform: 'win32',
+    })
+    assert.equal(info.canRestart, false, `appPid ${appPid} must not be restartable`)
+  }
+})

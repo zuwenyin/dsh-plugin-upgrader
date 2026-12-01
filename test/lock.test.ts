@@ -30,6 +30,23 @@ function holdLock(dir: string, content: string): void {
   writeFileSync(join(dir, LOCK_FILE), content, 'utf8')
 }
 
+/**
+ * A process id that is dead on this machine right now.
+ *
+ * Found by asking the same probe the code asks, walking up from a high number
+ * until one is free. Hard-coding a number is what made this test green on the
+ * machine that wrote it and red on another, where that pid happened to exist
+ * under an account that cannot be signalled (EPERM, which reads as alive).
+ *
+ * @returns a pid nothing is using.
+ */
+function deadPid(): number {
+  for (let pid = 2 ** 22 + 4321; pid > 2 ** 22; pid -= 1) {
+    if (!pidIsAlive(pid)) return pid
+  }
+  throw new Error('no unused pid in the probed range')
+}
+
 /** A sleep that records how often it was asked to wait, and how long. */
 function recordedSleep(): { sleep: (ms: number) => void; calls: number[] } {
   const calls: number[] = []
@@ -126,9 +143,14 @@ test('the timeout is explained, and every other message is left alone', () => {
 test('a lock left by a dead process is explained as a leftover', () => {
   const dir = profile()
   try {
-    // 4242 was never started by this machine; even if it was, it is not running
-    // now, which is exactly the state a killed upgrade leaves behind.
-    holdLock(dir, '4242\n')
+    /**
+     * A pid that is dead *on this machine*, found rather than assumed: a
+     * hard-coded number is only dead on the machine that wrote it, and on one
+     * where it happens to be taken the probe answers EPERM, which means alive —
+     * the exact opposite of what this test is about.
+     */
+    const dead = deadPid()
+    holdLock(dir, `${dead}\n`)
     const explained = explainLockTimeout(TIMEOUT, dir)
     assert.match(explained, /写入锁没有被释放/u)
     assert.ok(explained.includes(TIMEOUT))

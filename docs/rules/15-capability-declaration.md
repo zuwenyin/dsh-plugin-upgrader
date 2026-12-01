@@ -16,7 +16,7 @@
 - `credentials`：任何不在白名单里的 `process.env` 形式。白名单只有 `DSH_HOME` `HOME`
   `USERPROFILE` `PATH` `NODE_ENV` `LANG` 六个，而且必须是点号直取——
   `process.env["DSH_HOME"]` 和 `process.env.DSH_PROFILE_DIR` 都会命中
-- `commands`：`child_process`，或 `spawn(`/`exec(` 之类的调用。本仓库**没有**这一项
+- `commands`：`child_process`，或 `spawn(`/`exec(` 之类的调用。1.11.0 起**命中**（重启功能，见下）
 
 这个插件是插件生命周期管理器，读写 profile、访问 registry 是它的功能本体。所以：
 
@@ -73,7 +73,27 @@
 | `files` | `node:fs` 的导入 | 命中，见 `src/host/lock.ts`、`src/host/manifest.ts`、`src/host/runtime.ts` 的 `node:fs` 导入 | 
 | `network` | `node:http`/`node:https` 导入（**纯类型导入也算**）、`fetch(`、`WebSocket(` | 命中。`node:http` 三处全是**纯类型**：`src/host/http.ts` 的 `import type`、`src/index.ts` 的 `import type`、`src/host/manager.ts` 的 `import('node:http').IncomingMessage` 内联类型；`fetch(` 在 `src/host/registry.ts` 与 `src/client/api.ts`；`WebSocket(` **零命中** | 
 | `credentials` | 不在白名单里的 `process.env` 形式 | **零命中**（2026-11-13 起）。1.8.1 及以前有一处：`src/host/manifest.ts` 的 `profileDirFrom(env: NodeJS.ProcessEnv = process.env, …)`——它读的是整个 env 对象，而正则要求 `process.env` **紧跟**白名单点号访问，所以默认参数本身就命中。1.8.2 改成由宿主注入的 `profileContext.dir` 决定目录（`setProfileDir()`），源码里再没有裸 `process.env`，信号消失 | 
-| `commands` | `child_process` 或 `spawn(`/`exec(` | **零命中** —— 原文「本仓库**没有**这一项」✅ 成立。`src/` 里所有 `.exec(` 都是 `RegExp.exec`（`lock.ts`、`registry.ts`、`repo.ts`、`version.ts`），不是 `child_process` 的 | 
+| `commands` | `child_process` 或 `spawn(`/`exec(` | **1.11.0 起命中**，只来自 `src/host/relaunch.ts`（真重启 DSH 的那一次 spawn）与它生成的助手源码字符串。其余 `.exec(` 仍是 `RegExp.exec`（`lock.ts`、`registry.ts`、`repo.ts`、`version.ts`）。**这是功能本体，不能藏**：藏起来只是把信号挪进间接层 |
+
+## 1.11.0 新增的 `commands`：为什么它删不掉，以及为什么没有连带 `credentials`
+
+「重启 DSH」按钮要真的重启，就只能由宿主 spawn 一个脱离进程树的助手去 `taskkill` 整个
+应用再重新拉起——**页面没有任何通往外壳重启的通道**（`window.dshDesktop` 的全部接口是
+`protocolVersion` / `fileActions` / `browser` / `fileDrag` / `deviceInfo` / `keyboard` /
+`shortcuts` / `updates`，宿主侧的 `isDesktopHostEvent` 也只认
+`starting|ready|platform-session|shutdown-complete|fatal|update-tasks|file-drag-resource|quit-inspection`）。
+所以 `commands` 是这条功能的代价，按 §15 的要求如实承认、写进 README，不是改掉功能。
+
+**能如实消掉的那一半消掉了。** 助手自己读 `process.env` 去删 `ELECTRON_RUN_AS_NODE` 会凭空多出
+一条 `credentials` 命中，而这件事根本不需要助手读环境：`ELECTRON_RUN_AS_NODE` 有两头账，
+**保留给助手**（没有它这个 Electron 可执行文件不会把 `.cjs` 当脚本跑），**只对拉起应用的那一行
+清掉**（`launchCommand()`：`set "ELECTRON_RUN_AS_NODE=" && start "" "<app>"`）。两条命令行都在
+`cmd.exe` 里执行，所以**助手源码里一个 `process.env` 都没有**，`credentials` 仍然是零命中。
+
+顺带一条硬要求：这两行必须用 `windowsVerbatimArguments: true` spawn。不加的话 Node 会
+重新加引号，`cmd.exe` 解析失败，而 stdio 是忽略的——**失败是静默的**，表现就是「点了按钮
+没反应」。`test/relaunch.test.ts` 的 `'the relay keeps Node mode and uses start /b'` 与
+`'the app is started through a shell that clears Node mode first'` 就是钉这条的。
 
 `node:http` 那三处正是原文「**纯类型导入也算**」警告的对象：它们运行时一行代码都不执行，
 但扫描器看的是字符串与语法，不看意图——所以这条警告是有实用价值的，不是唠叨。
