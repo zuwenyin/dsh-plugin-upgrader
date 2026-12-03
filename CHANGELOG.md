@@ -1,5 +1,54 @@
 # Changelog
 
+## 1.12.0 — 2026-12-03
+
+- **The version tab no longer reads every packument twice.** Opening the tab on a cold cache took
+  15–36 s against this machine's network, and almost none of that was the work the tab actually
+  needed. Three different lookups were each paying for the same information.
+- **The mirror-gap check read the whole upstream document to learn one thing.** `versionsMissingFromMirror`
+  fetched `https://registry.npmjs.org/<name>` in full for every installed package, though it only
+  compares version numbers. `billion-context` alone cost 9.1 s and 15.5 MB of that. It now asks
+  `/-/package/<name>/dist-tags` first — 0.02 MB for all nine packages — and only when the mirror's
+  `latest` differs from upstream's does it read the full document. A mirror that really is behind
+  still gets the version-by-version answer it always had, and an unreadable upstream still reports
+  no gap rather than every version missing.
+- **The abbreviated form has no `repository`, and the full form costs the whole document.**
+  The registry serves abbreviated packuments, which drop `repository`/`homepage`/`bugs`; the code
+  answered by re-fetching the entire document in the full form. On `billion-context` that is 18 MB
+  becoming 49 MB, and every cold page load paid it. The one manifest that always carries those three
+  fields is `<name>/<latest>`, which is 5–33 KB. `withRepositoryFields` now completes the abbreviated
+  document from that single manifest instead, and a failed read keeps the abbreviated document —
+  the row loses its links, it does not lose its version list.
+- **Every package asked GitHub for tags that this network refuses.** `api.github.com` answers 403 to
+  this IP, so each repository's tag request waited 0.2–2.1 s to be rejected, and the rejection was
+  remembered for five minutes — which only meant the next page load paid again. A 403 or 429 now
+  trips a breaker: the first refusal stops the rest of the page load from asking. Lookups that start
+  at the same moment reserve the probe, so four packages cannot each spend a refused request. The
+  version links fall back to the repository's `/releases` list, which is what rule 1 prescribes when
+  the tag list cannot be read; they do not guess a tag.
+- **The tag list and the mirror-gap check ran one after the other.** They do not depend on each
+  other, so they now overlap. Both already go through `mapLimited`, so this opens no extra
+  connections — it only stops one from queueing behind the other.
+- **A forced check read every mirror packument a second time.** The document had just been read to
+  fill the row's version list; `versionsMissingFromMirror` now accepts it instead of asking again.
+- **The caches now survive a reload.** The packument and tag caches lived in the plugin's `apply()`
+  closure, so an HMR rebuild — which the plugin does to itself routinely — threw away everything
+  and the next page load started cold. They moved to `globalThis` under `Symbol.for`, the same
+  pattern the job store already used, and the same rule applies: `Symbol.for`, not `Symbol()`, so a
+  rebuilt instance finds the old one's cache.
+- **Measured, not estimated.** Nine installed packages, forced cold, same script either side of the
+  change: **24.9 s and 214.6 MB before, 3.1 s and 20.8 MB after** — 62 requests down to 28. The live
+  page on the desktop host went from 15–36 s to 0.7 s on a page load with a warm cache and 1.6–5.9 s
+  on an explicit "check for updates", which is the worst case: it bypasses the cache and re-reads
+  every registry entry. Every one of the nine rows still resolves its repository URL, still lists
+  13–80 versions each, and still reports an empty mirror gap when there is one to report — the
+  savings are bandwidth that was never needed, not features quietly dropped.
+- **`test/tags-breaker.test.ts` is new** (9 cases), and `test/mirror-gap.test.ts` grew from 5 to 8:
+  they pin the order of the new lookups rather than the old ones, including that a mirror whose
+  `latest` matches upstream is never asked for a packument, and that four simultaneous tag lookups
+  spend one request. `docs/rules/06-mirror-gap.md` records the endpoint measurements and the new
+  line numbers. 431 tests.
+
 ## 1.11.0 — 2026-12-01
 
 - **The "Restart DSH" button now restarts DSH.** Until now the dialog could only explain: the page
