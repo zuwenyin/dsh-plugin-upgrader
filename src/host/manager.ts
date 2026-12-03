@@ -192,19 +192,6 @@ export interface WebRoute {
   handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void | Promise<void>
 }
 
-/** One cached packument, as the overview cache stores it. */
-export interface PackumentEntryLike {
-  at: number
-  data: unknown
-}
-
-/** One cached tag lookup, as the overview cache stores it. */
-export interface TagEntryLike {
-  at: number
-  tags?: Set<string>
-  error?: string
-}
-
 /**
  * Narrow `unknown` to the manager, without asserting the whole surface blindly.
  *

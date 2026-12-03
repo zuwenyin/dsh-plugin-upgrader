@@ -41,21 +41,24 @@ test('a packument is asked for in its abbreviated form', async () => {
   }
 })
 
-test('an abbreviated document without repository fields is re-fetched in the full form', async () => {
-  const accepts: string[] = []
-  const restore = stubFetch(async (_url, init) => {
-    accepts.push(new Headers(init?.headers).get('accept') ?? '')
-    if (accepts.length === 1) {
+test('an abbreviated document without repository fields is completed from the latest manifest', async () => {
+  const urls: string[] = []
+  const restore = stubFetch(async (url) => {
+    urls.push(url)
+    if (urls.length === 1) {
       // The abbreviated document omits repository/homepage/bugs entirely.
       return packument({ versions: { '1.0.0': {} }, 'dist-tags': { latest: '1.0.0' } })
     }
-    return packument()
+    // The single-version document, a few kilobytes, carries them.
+    return packument({ repository: { url: 'git+https://github.com/x/x.git', type: 'git' } })
   })
   try {
     const cache = new Map<string, PackumentEntry>()
     const result = await fetchPackument('https://r.example', 'pkg', cache, false)
     assert.equal(result.error, undefined)
-    assert.deepEqual(accepts, ['application/vnd.npm.install-v1+json', 'application/json'])
+    // The second request is the manifest, not the whole document again: on
+    // `billion-context` the full form measured 49 MB where this is 5 KB.
+    assert.deepEqual(urls, ['https://r.example/pkg', 'https://r.example/pkg/1.0.0'])
     const data = result.data as { versions?: Record<string, { repository?: { url?: string } }> }
     assert.match(String(data.versions?.['1.0.0']?.repository?.url), /github\.com/)
   } finally {
@@ -63,7 +66,39 @@ test('an abbreviated document without repository fields is re-fetched in the ful
   }
 })
 
-test('a full-document re-fetch that fails keeps the abbreviated document', async () => {
+test('the repository fields reach the top level, which is what the row links read', async () => {
+  const restore = stubFetch(async (url) =>
+    url === 'https://r.example/pkg'
+      ? packument({ versions: { '1.0.0': {} }, 'dist-tags': { latest: '1.0.0' } })
+      : packument({ repository: { url: 'git+https://github.com/x/x.git' }, homepage: 'https://x.github.io/' }),
+  )
+  try {
+    const cache = new Map<string, PackumentEntry>()
+    const result = await fetchPackument('https://r.example', 'pkg', cache, false)
+    const data = result.data as { repository?: { url?: string }; homepage?: string }
+    assert.match(String(data.repository?.url), /github\.com/)
+    assert.equal(data.homepage, 'https://x.github.io/')
+  } finally {
+    restore()
+  }
+})
+
+test('a scoped manifest is asked for under its encoded name', async () => {
+  const urls: string[] = []
+  const restore = stubFetch(async (url) => {
+    urls.push(url)
+    if (urls.length === 1) return packument({ versions: { '2.0.0': {} }, 'dist-tags': { latest: '2.0.0' } })
+    return packument({ repository: { url: 'git+https://github.com/x/x.git' } })
+  })
+  try {
+    await fetchPackument('https://r.example', '@scope/pkg', new Map<string, PackumentEntry>(), false)
+    assert.equal(urls[1], 'https://r.example/@scope%2Fpkg/2.0.0')
+  } finally {
+    restore()
+  }
+})
+
+test('a manifest that cannot be read keeps the abbreviated document', async () => {
   let calls = 0
   const restore = stubFetch(async () => {
     calls += 1

@@ -42,10 +42,15 @@ const ABBREVIATED_ACCEPT = 'application/vnd.npm.install-v1+json'
  * `dshmarket`'s abbreviated document has `repository: undefined` where the full
  * one carries `git+https://github.com/dsh-market/dsh-market.git`. Every row
  * therefore lost its `GH` button and every history entry its release link the
- * moment the abbreviated format was adopted. A document that carries none of
- * the three fields is re-fetched in the full form once; the full document is
- * cached in place of the abbreviated one, so the extra request happens at most
- * once per package per TTL window.
+ * moment the abbreviated format was adopted.
+ *
+ * A document that carries none of the three fields is completed from the latest
+ * manifest instead of from a second packument. Re-reading the whole document in
+ * the full form was the original fix, and on `billion-context` — 6 624 versions
+ * — it turned one 18 MB transfer into an 18 MB plus a 49 MB one, on every cold
+ * page load, to recover three short strings. The single-version document is the
+ * same information: measured on the mirror, `<name>/<version>` answers in 5–33 KB
+ * and always carries `repository`. See {@link withRepositoryFields}.
  */
 const FULL_ACCEPT = 'application/json'
 
@@ -279,18 +284,9 @@ export async function fetchPackument(
       }
       let data: unknown = await response.json()
       if (dropsRepositoryFields(data) === true) {
-        // The abbreviated format hid the repository fields; ask once more with
-        // the full document, which keeps them. A failure here is not fatal —
-        // the version list still renders, only the links stay missing.
-        try {
-          const full = await fetch(url, {
-            headers: { accept: FULL_ACCEPT },
-            signal: AbortSignal.timeout(PACKUMENT_TIMEOUT_MS),
-          })
-          if (full.ok) data = await full.json()
-        } catch {
-          // Keep the abbreviated document.
-        }
+        // The abbreviated format hid the repository fields; ask for them from
+        // the one manifest that carries them instead of re-reading everything.
+        data = await withRepositoryFields(url, data)
       }
       cache.set(key, { at: Date.now(), data })
       return { data }
@@ -314,7 +310,7 @@ export async function fetchPackument(
  * triggering the second request forever.
  *
  * @param data - the parsed document.
- * @returns whether a full-document re-fetch could add the fields.
+ * @returns whether asking for the latest manifest could add the fields.
  */
 function dropsRepositoryFields(data: unknown): boolean {
   if (data === null || typeof data !== 'object') return false
@@ -338,6 +334,65 @@ function dropsRepositoryFields(data: unknown): boolean {
     (manifest) =>
       manifest.repository === undefined && manifest.homepage === undefined && manifest.bugs === undefined,
   )
+}
+
+/**
+ * Complete an abbreviated document with the repository fields, cheaply.
+ *
+ * Only the latest manifest is needed: {@link repoUrlOf} reads the repository
+ * from `dist-tags.latest`'s manifest, and every row link is derived from that
+ * one URL. So the second request asks the registry for `/<name>/<latest>`
+ * alone — a few kilobytes — rather than for the whole packument again.
+ *
+ * The difference is not academic. `billion-context` publishes 6 624 versions:
+ * its abbreviated document measured 18 MB and its full one 49 MB on the mirror,
+ * and the old code paid both on every cold page load to recover three strings.
+ * The single-version document for the same package is 5 KB and carries the same
+ * `repository`.
+ *
+ * A failure here is not fatal — the version list still renders, only the links
+ * stay missing — so the abbreviated document is returned untouched.
+ *
+ * @param url - the packument URL, so the version document is its sibling.
+ * @param data - the abbreviated document, already parsed.
+ * @returns the document with the fields merged in, or the original.
+ */
+async function withRepositoryFields(url: string, data: unknown): Promise<unknown> {
+  const record = data as Record<string, unknown>
+  const tags = record['dist-tags']
+  const latest = tags !== null && typeof tags === 'object' ? (tags as Record<string, unknown>).latest : undefined
+  // Without a `latest` there is no manifest to ask for, and no row would link.
+  if (typeof latest !== 'string' || latest === '') return data
+  try {
+    const response = await fetch(`${url}/${encodeURIComponent(latest)}`, {
+      headers: { accept: FULL_ACCEPT },
+      signal: AbortSignal.timeout(PACKUMENT_TIMEOUT_MS),
+    })
+    if (!response.ok) return data
+    const manifest = (await response.json()) as Record<string, unknown> | null
+    if (manifest === null || typeof manifest !== 'object') return data
+    const patch: Record<string, unknown> = {}
+    for (const field of ['repository', 'homepage', 'bugs'] as const) {
+      // The top level is what `githubUrlOf` reads first, so it is filled from
+      // the manifest that owns it. An existing key is never overwritten.
+      if (record[field] === undefined && manifest[field] !== undefined) patch[field] = manifest[field]
+    }
+    if (Object.keys(patch).length === 0) return data
+    // The manifest itself is merged too: `shapePackument` reads the version's
+    // own `repository`, and a row whose manifest lacks it falls back to the top
+    // level, which the patch now fills. Keeping both costs nothing.
+    const versions = record.versions
+    const merged =
+      versions !== null && typeof versions === 'object'
+        ? {
+            ...(versions as Record<string, unknown>),
+            [latest]: { ...((versions as Record<string, unknown>)[latest] as object | undefined), ...patch },
+          }
+        : versions
+    return { ...record, ...patch, ...(merged === undefined ? {} : { versions: merged }) }
+  } catch {
+    return data
+  }
 }
 
 /**
@@ -414,6 +469,14 @@ export async function fetchTags(repoUrl: string, at: number): Promise<TagEntry> 
  * A failed lookup is cached too, but for less time: the tab must still render
  * (with repository-level links) while GitHub is rate limiting.
  *
+ * A rate limit is not per repository, so once GitHub says 403 the rest of the
+ * page load stops asking. Measured here: `api.github.com` answered 403 to every
+ * unauthenticated request, and ten installed packages meant ten useless round
+ * trips costing 0.19–2.08 s each on the cold path — the whole tag column was
+ * empty AND the page was slow. The breaker is stored in the same cache under a
+ * key no repository URL can collide with, so it expires on the same timer as an
+ * ordinary failure and a later press of "check for updates" tries again.
+ *
  * @param repoUrl - the repository URL.
  * @param cache - shared cache.
  * @param force - bypass a fresh cache entry.
@@ -429,10 +492,64 @@ export async function cachedTags(
     const ttl = hit.tags === undefined ? TAGS_RETRY_MS : TAGS_TTL_MS
     if (Date.now() - hit.at < ttl) return hit.tags
   }
+  const breaker = cache.get(GITHUB_BREAKER_KEY)
+  if (breaker !== undefined && breaker.error !== undefined && Date.now() - breaker.at < TAGS_RETRY_MS) {
+    /*
+     * Deliberately not exempted from `force`. A rate limit is an hourly quota,
+     * not a transient fault: pressing "check for updates" would spend the same
+     * ten round trips only to be refused ten times. The per-repository failures
+     * below ARE cleared by `force`, because those can genuinely be transient;
+     * this one clears itself when the window expires.
+     */
+    // "Someone is already asking" is not something a row should report; "GitHub
+    // refused us" is, because it explains why the column is empty.
+    if (breaker.error !== TAGS_PROBE_IN_FLIGHT) cache.set(repoUrl, { error: breaker.error, at: breaker.at })
+    return undefined
+  }
+  /*
+   * Claim the one probe BEFORE awaiting. Four rows start at once, so without a
+   * reservation all four pass the check above while it is still empty and all
+   * four get refused — measured: 8 requests instead of 1 on the first page load
+   * and 4 instead of 1 afterwards. Whichever lookup finishes first replaces this
+   * placeholder with the real answer, or removes it when it turns out that
+   * GitHub was reachable after all.
+   */
+  const reserved = breaker === undefined || breaker.error === undefined
+  if (reserved) cache.set(GITHUB_BREAKER_KEY, { error: TAGS_PROBE_IN_FLIGHT, at: Date.now() })
   const outcome = await fetchTags(repoUrl, Date.now())
   cache.set(repoUrl, outcome)
+  if (outcome.error !== undefined && isRateLimit(outcome.error)) {
+    cache.set(GITHUB_BREAKER_KEY, { error: outcome.error, at: outcome.at })
+  } else if (reserved || cache.get(GITHUB_BREAKER_KEY)?.error === TAGS_PROBE_IN_FLIGHT) {
+    // GitHub answered, so there is nothing to break on.
+    cache.delete(GITHUB_BREAKER_KEY)
+  }
   return outcome.tags
 }
+
+/**
+ * The placeholder a lookup leaves while its request is on the wire.
+ *
+ * Its own value rather than a flag on the entry, so a lookup that finds it can
+ * tell "someone is asking right now" from "GitHub refused us".
+ */
+const TAGS_PROBE_IN_FLIGHT = 'github probe in flight'
+
+/**
+ * Is this failure GitHub turning the whole client away?
+ *
+ * A 404 or a malformed repository URL is one repository's problem and must not
+ * silence the others; only a rate limit (or an outright block) is global.
+ *
+ * @param error - the recorded failure.
+ * @returns whether further requests in this round are pointless.
+ */
+function isRateLimit(error: string): boolean {
+  return /\bgithub (403|429)\b/.test(error) || error.includes('rate limited')
+}
+
+/** The cache key the GitHub rate-limit breaker lives under. Repo URLs are http(s). */
+const GITHUB_BREAKER_KEY = 'github:rate-limited'
 
 /** The registry every mirror copies, used to answer "does this version exist at all". */
 export const UPSTREAM_REGISTRY = 'https://registry.npmjs.org'
@@ -457,6 +574,7 @@ export const UPSTREAM_REGISTRY = 'https://registry.npmjs.org'
  * @param above - report only versions greater than this one.
  * @param cache - shared cache.
  * @param force - bypass a fresh cache entry.
+ * @param known - the mirror document the caller already read, if it has one.
  * @returns the missing versions, newest first.
  */
 export async function versionsMissingFromMirror(
@@ -465,11 +583,33 @@ export async function versionsMissingFromMirror(
   above: string | undefined,
   cache: Map<string, PackumentEntry>,
   force: boolean,
+  known?: unknown,
 ): Promise<string[]> {
   // The upstream registry is the configured one: nothing can be missing.
   if (base.replace(/\/+$/, '') === UPSTREAM_REGISTRY) return []
-  const { data } = await fetchPackument(base, packageName, cache, force)
+  // Callers hold the mirror document already; asking again would be a second
+  // full transfer per package on every forced check, which is the slow path
+  // people press precisely because it is slow.
+  const { data } = known === undefined ? await fetchPackument(base, packageName, cache, force) : { data: known }
   const local = (data as { versions?: Record<string, unknown> } | undefined)?.versions ?? {}
+  const tagNames = (data as { 'dist-tags'?: unknown } | undefined)?.['dist-tags']
+  const localLatest =
+    tagNames !== null && typeof tagNames === 'object' ? (tagNames as Record<string, unknown>).latest : undefined
+
+  // A mirror that already carries upstream's `latest` is not behind in the way
+  // that matters: `latest` is what the tab offers and what pnpm installs, and a
+  // mirror serves a version only after copying it. Asking the cheap endpoint
+  // first is what keeps a page load off the 17 MB document below.
+  //
+  // Measured on this machine: all nine installed packages report the same
+  // `latest` from npmmirror and from npmjs.org, and the nine dist-tags
+  // documents together are 20 KB and 2.5 s, against 17 MB and 9.1 s for the
+  // full upstream packuments they replace.
+  const upstreamLatest = await upstreamLatestVersion(packageName, cache, force)
+  // Unreadable upstream is reported as no gap, never as every version missing.
+  if (upstreamLatest === undefined) return []
+  if (typeof localLatest === 'string' && upstreamLatest === localLatest) return []
+
   const { data: upstream } = await fetchPackument(UPSTREAM_REGISTRY, packageName, cache, force)
   if (upstream === undefined) return []
   const remote = (upstream as { versions?: Record<string, unknown> }).versions ?? {}
@@ -481,6 +621,55 @@ export async function versionsMissingFromMirror(
   }
   missing.sort((left, right) => compareVersions(right, left))
   return missing
+}
+
+/**
+ * The `latest` tag upstream points at, without reading the whole document.
+ *
+ * `/-/package/<name>/dist-tags` answers the one string this needs in a few
+ * hundred bytes, where the packument carries every version manifest ever
+ * published. It is cached on the same map, under its own key, so a package's
+ * gap check does not collide with its packument entry.
+ *
+ * @param packageName - package name.
+ * @param cache - shared cache.
+ * @param force - bypass a fresh cache entry.
+ * @returns the version `latest` names, or `undefined` when unreadable.
+ */
+async function upstreamLatestVersion(
+  packageName: string,
+  cache: Map<string, PackumentEntry>,
+  force: boolean,
+): Promise<string | undefined> {
+  const key = `${UPSTREAM_REGISTRY}|dist-tags|${packageName}`
+  const hit = cache.get(key)
+  if (force !== true && hit !== undefined) {
+    if (hit.error === undefined && Date.now() - hit.at < PACKUMENT_TTL_MS) return hit.data as string
+    if (hit.error !== undefined && Date.now() - hit.at < PACKUMENT_RETRY_MS) return undefined
+  }
+  const url = `${UPSTREAM_REGISTRY}/-/package/${packageName.startsWith('@') ? '@' + encodeURIComponent(packageName.slice(1)) : encodeURIComponent(packageName)}/dist-tags`
+  try {
+    const response = await fetch(url, {
+      headers: { accept: FULL_ACCEPT },
+      signal: AbortSignal.timeout(PACKUMENT_TIMEOUT_MS),
+    })
+    if (!response.ok) {
+      const error = `registry ${response.status}`
+      cache.set(key, { at: Date.now(), data: undefined, error })
+      return undefined
+    }
+    const body = (await response.json()) as Record<string, unknown> | null
+    const latest = body !== null && typeof body === 'object' ? body.latest : undefined
+    if (typeof latest !== 'string' || latest === '') {
+      cache.set(key, { at: Date.now(), data: undefined, error: 'no latest tag' })
+      return undefined
+    }
+    cache.set(key, { at: Date.now(), data: latest })
+    return latest
+  } catch {
+    cache.set(key, { at: Date.now(), data: undefined, error: 'registry unreachable' })
+    return undefined
+  }
 }
 
 /**

@@ -43,16 +43,21 @@ import { removeStep, runStep, validateStep, type InstallGuard, type StepOutcome 
 import { profileDirFrom, recoverPendingDrops, setProfileDir } from './host/manifest.ts'
 import { applyTuning, type TuningResult } from './host/pnpm-tuning.ts'
 import { nextPhase, type Phase } from './host/progress.ts'
-import { dshRequirementOf, fetchPackument, probeRegistry, type VersionManifest } from './host/registry.ts'
+import {
+  dshRequirementOf,
+  fetchPackument,
+  probeRegistry,
+  type PackumentEntry,
+  type TagEntry,
+  type VersionManifest,
+} from './host/registry.ts'
 import { runtimeVersionOf } from './host/runtime.ts'
 import {
   asPluginManager,
   type HostContext,
   type InstallLogChunk,
   type InstallState,
-  type PackumentEntryLike,
   type PluginManager,
-  type TagEntryLike,
 } from './host/manager.ts'
 
 /**
@@ -139,6 +144,14 @@ type JobStatus = 'queued' | 'running' | 'finished' | 'cancelled'
  * a restarted host has no running batch to report.
  */
 const JOB_STORE_KEY = Symbol.for('dsh-plugin-upgrader/jobs')
+
+/**
+ * The key the registry caches live under, alongside {@link JOB_STORE_KEY}.
+ *
+ * Same symbol, same reason: a reloaded module must find the answers the previous
+ * instance already paid for instead of reading every packument again.
+ */
+const CACHE_STORE_KEY = Symbol.for('dsh-plugin-upgrader/registry-cache')
 
 /** One batch of steps, as the browser polls it. */
 interface JobRecord {
@@ -229,6 +242,34 @@ export function sharedJobStore(): JobStore {
   return store
 }
 
+/**
+ * The registry answers one page load already paid for, kept across reloads.
+ *
+ * Same reasoning as the batch store above, for the same reason: a reload of this
+ * plugin — which is what upgrading the upgrader does — re-evaluates the module
+ * and would otherwise start with empty caches. The next page open then re-reads
+ * every packument from the network, which on a slow package is the difference
+ * between a second and half a minute.
+ *
+ * The entries carry their own timestamps and expire on `PACKUMENT_TTL_MS`, so a
+ * surviving cache can never serve a stale answer past its TTL; `force` still
+ * bypasses it. Nothing is written to disk, so a real restart starts cold, as it
+ * should.
+ *
+ * @returns the process-wide cache pair.
+ */
+export function sharedRegistryCache(): { packuments: Map<string, PackumentEntry>; tags: Map<string, TagEntry> } {
+  const scope = globalThis as {
+    [CACHE_STORE_KEY]?: { packuments: Map<string, PackumentEntry>; tags: Map<string, TagEntry> }
+  }
+  let store = scope[CACHE_STORE_KEY]
+  if (store === undefined) {
+    store = { packuments: new Map(), tags: new Map() }
+    scope[CACHE_STORE_KEY] = store
+  }
+  return store
+}
+
 /** One step as the request body carries it, before validation. */
 interface RawStep {
   name: string
@@ -259,8 +300,7 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
   const launcher = ctx.get('profileContext', false) as { dir?: unknown } | null | undefined
   setProfileDir(typeof launcher?.dir === 'string' ? launcher.dir : undefined)
 
-  const packumentCache = new Map<string, PackumentEntryLike>()
-  const tagCache = new Map<string, TagEntryLike>()
+  const { packuments: packumentCache, tags: tagCache } = sharedRegistryCache()
   const store = sharedJobStore()
   const jobs = store.jobs
 

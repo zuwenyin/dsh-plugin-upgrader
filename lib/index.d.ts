@@ -1,6 +1,7 @@
 import { type UpgraderConfig } from './host/config.ts';
 import { type StepOutcome } from './host/install.ts';
 import { type Phase } from './host/progress.ts';
+import { type PackumentEntry, type TagEntry } from './host/registry.ts';
 import { type HostContext } from './host/manager.ts';
 /**
  * The plugin's config schema, read by the loader before `apply` runs.
@@ -100,6 +101,26 @@ interface JobStore {
  * @returns the process-wide store.
  */
 export declare function sharedJobStore(): JobStore;
+/**
+ * The registry answers one page load already paid for, kept across reloads.
+ *
+ * Same reasoning as the batch store above, for the same reason: a reload of this
+ * plugin — which is what upgrading the upgrader does — re-evaluates the module
+ * and would otherwise start with empty caches. The next page open then re-reads
+ * every packument from the network, which on a slow package is the difference
+ * between a second and half a minute.
+ *
+ * The entries carry their own timestamps and expire on `PACKUMENT_TTL_MS`, so a
+ * surviving cache can never serve a stale answer past its TTL; `force` still
+ * bypasses it. Nothing is written to disk, so a real restart starts cold, as it
+ * should.
+ *
+ * @returns the process-wide cache pair.
+ */
+export declare function sharedRegistryCache(): {
+    packuments: Map<string, PackumentEntry>;
+    tags: Map<string, TagEntry>;
+};
 /**
  * Mount the host half.
  *

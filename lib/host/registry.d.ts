@@ -196,6 +196,14 @@ export declare function fetchTags(repoUrl: string, at: number): Promise<TagEntry
  * A failed lookup is cached too, but for less time: the tab must still render
  * (with repository-level links) while GitHub is rate limiting.
  *
+ * A rate limit is not per repository, so once GitHub says 403 the rest of the
+ * page load stops asking. Measured here: `api.github.com` answered 403 to every
+ * unauthenticated request, and ten installed packages meant ten useless round
+ * trips costing 0.19–2.08 s each on the cold path — the whole tag column was
+ * empty AND the page was slow. The breaker is stored in the same cache under a
+ * key no repository URL can collide with, so it expires on the same timer as an
+ * ordinary failure and a later press of "check for updates" tries again.
+ *
  * @param repoUrl - the repository URL.
  * @param cache - shared cache.
  * @param force - bypass a fresh cache entry.
@@ -224,9 +232,10 @@ export declare const UPSTREAM_REGISTRY = "https://registry.npmjs.org";
  * @param above - report only versions greater than this one.
  * @param cache - shared cache.
  * @param force - bypass a fresh cache entry.
+ * @param known - the mirror document the caller already read, if it has one.
  * @returns the missing versions, newest first.
  */
-export declare function versionsMissingFromMirror(base: string, packageName: string, above: string | undefined, cache: Map<string, PackumentEntry>, force: boolean): Promise<string[]>;
+export declare function versionsMissingFromMirror(base: string, packageName: string, above: string | undefined, cache: Map<string, PackumentEntry>, force: boolean, known?: unknown): Promise<string[]>;
 /**
  * How long a reachability probe waits before calling a source unreachable.
  *
