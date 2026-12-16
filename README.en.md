@@ -553,15 +553,16 @@ are development-time only and are not part of the published tarball's runtime.
 
 ### DSH compatibility
 
-Node.js `>=20` and DSH `>=0.2.1-rc.3 <0.3.0-0` (the `engines` field).
+Node.js `>=20` and DSH `>=0.2.1-rc.3 <0.4.0-0` (the `engines` field).
 `dsh.compatibility.dshReleases` records **only the releases actually exercised**:
 
 | DSH release | Status |
 | --- | --- |
 | `0.2.1-rc.5` | compatible |
+| `0.3.0-rc.2` | compatible |
 
-`0.2.1-rc.4` and `0.2.2-alpha.2` fall inside the `engines` range but were not each
-exercised, so they are **not** listed (an undeclared release reads as `unknown`). These
+The other releases inside the `engines` range (such as `0.2.1-rc.4` and `0.2.2-alpha.2`)
+were not each exercised, so they are **not** listed (an undeclared release reads as `unknown`). These
 are **source-side compatibility declarations**, not a substitute for per-operation
 acceptance. `dshOperations` (install / start / uninstall / rollback) follows the same
 rule: left out rather than filled with `passed` before there is a per-release run behind

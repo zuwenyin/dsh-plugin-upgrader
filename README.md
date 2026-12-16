@@ -452,14 +452,15 @@ atomic-write: timed out waiting for the writer lock at …/package.json.lock
 
 ### DSH 兼容性
 
-要求 Node.js `>=20`，DSH `>=0.2.1-rc.3 <0.3.0-0`（`package.json` 的 `engines`）。
+要求 Node.js `>=20`，DSH `>=0.2.1-rc.3 <0.4.0-0`（`package.json` 的 `engines`）。
 `dsh.compatibility.dshReleases` 只记录**真的跑过**的版本：
 
 | DSH 版本 | 状态 |
 | --- | --- |
 | `0.2.1-rc.5` | compatible |
+| `0.3.0-rc.2` | compatible |
 
-`0.2.1-rc.4` 和 `0.2.2-alpha.2` 虽然落在 `engines` 范围内，但没有逐一实测过，所以**不写进去**
+其余落在 `engines` 范围内的版本（如 `0.2.1-rc.4`、`0.2.2-alpha.2`）没有逐一实测过，所以**不写进去**
 （未声明的版本按 `unknown` 处理）。这是**来源侧的兼容声明**，不代替逐项的操作验收；
 `dshOperations`（install / start / uninstall / rollback）同理，没有逐版本的实测记录就留空，
 不写 `passed`。

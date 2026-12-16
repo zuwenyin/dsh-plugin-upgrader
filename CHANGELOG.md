@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.12.1 — 2026-12-16
+
+- **Runs on DSH 0.3.0-rc.2.** `engines.dsh` ended at `<0.3.0-0`, which excludes every
+  `0.3.0` prerelease, so the host refused to load `dsh-plugin-upgrader@1.12.0`. The range is
+  now `>=0.2.1-rc.3 <0.4.0-0`; no runtime code changed. Verified on a running
+  DSH 0.3.0-rc.2: the bundle loads, is enabled, and its `plugins.tab` slot is active.
+- **Compatibility declaration.** `dsh.compatibility.dshReleases` now also records
+  `0.3.0-rc.2` as `compatible`. `0.2.1-rc.5` stays; other releases inside the range remain
+  `unknown` until they are tested.
+- **Type sources and dev dependencies** moved to DSH `0.3.0-rc.2`.
+
 ## 1.12.0 — 2026-12-03
 
 - **The version tab no longer reads every packument twice.** Opening the tab on a cold cache took
