@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-upgrader",
-  "version": "1.12.1",
+  "version": "1.12.2",
   "description": "DSH plugin for DeepSeek Harness: upgrade plugins from the Plugins page, version history, rollback, live pnpm progress, and a confirmed multi-select uninstall. The dsh-plugin upgrader replaces a version in place; uninstalls ask first and list every name.",
   "keywords": [
     "dsh",
@@ -86,16 +86,17 @@
     "compatibility": {
       "dshReleases": {
         "0.2.1-rc.5": "compatible",
-        "0.3.0-rc.2": "compatible"
+        "0.3.0-rc.2": "compatible",
+        "0.3.0-rc.3": "compatible"
       }
     }
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-plugin-manager": "^0.3.0-rc.2",
-    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.2",
-    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.2",
-    "@deepseek-ai/dsh-plugin-manager": "^0.3.0-rc.2",
+    "@deepseek-ai/dsh-client-locale": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-plugin-manager": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-client-ui-slots": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-host-webserver": "^0.3.0-rc.3",
+    "@deepseek-ai/dsh-plugin-manager": "^0.3.0-rc.3",
     "@deepseek-ai/schemastery": ">=3.18.5 <4.0.0",
     "@types/node": "^26.6.5",
     "@types/react": "^19.3.0",

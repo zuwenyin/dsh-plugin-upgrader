@@ -343,6 +343,32 @@ The record is only cleared once the entry is **confirmed back on disk under the 
 A restore that cannot take the lock fails and leaves the record for the next load:
 clearing it after failing to write is exactly how a profile stops being repairable.
 
+### Repairing the profile's `link:` entries before a batch
+
+When the profile directory is reached through a junction (for example,
+`D:\DSH` → `D:\MySoftWare\DSH`), pnpm resolves a relative `link:` in
+`pnpm-lock.yaml` against the **real** path. A relative link written for the logical
+path (such as this plugin's `link:../../../DeepseekHarnessWorkspace/...`) then points
+somewhere else; the next `pnpm add` re-links `node_modules/dsh-plugin-upgrader` to a
+missing directory, the host can no longer resolve the bundle on reconcile, and the
+plugin — together with the Versions tab — disappears.
+
+So the profile's local links are repaired from `package.json` (`src/host/links.ts`)
+when the plugin loads, and again before the first pnpm run of every batch (upgrade
+or uninstall): a relative `link:` /
+`file:` spec whose logical and real resolutions disagree becomes absolute; the
+matching lockfile entry's `specifier` / `version` is rewritten to resolve from the
+real profile directory; and a dangling or wrongly pointed `node_modules` link is
+rebuilt. Only local-path dependencies are touched; every other dependency's value is
+preserved and unmatched lockfile lines stay byte for byte (when `package.json` does need
+an edit it is rewritten in DSH's 2-space format); a profile that is already consistent
+is not written at all. At load it is best effort: a repair, or a failure to repair, is
+only logged and never blocks loading. If a needed repair cannot be applied before a
+batch, the batch **stops before any plugin is changed**, and the batch log and banner say
+why. When the profile, manifest or lockfile cannot be read, or the writer lock is held,
+the pass logs `left alone` and the batch proceeds for pnpm to decide. This is not a DSH
+version compatibility problem and needs no version exemption.
+
 ### Preserving the enabled flag
 
 Removing a plugin drops its enabled / disabled state, so any step that really removes
@@ -477,7 +503,7 @@ report does not have to read the source to find out.
 
 | Capability | Scope | Notes |
 | --- | --- | --- |
-| Files | **the profile directory only** | Reads and writes `package.json`, writes `package.json.upgrader-journal.json`, reads and briefly takes `package.json.lock`, appends pnpm's retry settings to `pnpm-workspace.yaml` with a `.upgrader-bak` copy. No filesystem walking, nothing outside the profile |
+| Files | **the profile directory only** | Reads and writes `package.json` and `pnpm-lock.yaml` (only the `specifier` / `version` of local `link:` / `file:` entries), writes `package.json.upgrader-journal.json`, reads and briefly takes `package.json.lock`, appends pnpm's retry settings to `pnpm-workspace.yaml` with a `.upgrader-bak` copy, and reads or rebuilds links under `node_modules`; reads stat/realpath of link targets (which may lie outside the profile) but writes nothing outside it. No filesystem walking |
 | Network (outbound) | the configured npm registry, the GitHub API | `GET` only, see below |
 | Commands | **only when "Restart DSH" is pressed** | No pnpm runs from here (installs go through the host's `pluginManager`). The one spawn is the restart: a helper script is written and sent out of the process tree with `start "" /b` inside a `cmd.exe /c` line, and it kills the whole app and starts it again. The line that starts the app clears `ELECTRON_RUN_AS_NODE` first, or the app would come back headless, and passes `--updated`, or the window comes back behind whatever else is open. Only desktop + Windows gets there; everywhere else shows you the command to run yourself |
 | Credentials | **none** | No tokens, no `.npmrc` reads, no authentication. Private registries rely on pnpm's own configuration |
@@ -560,6 +586,7 @@ Node.js `>=20` and DSH `>=0.2.1-rc.3 <0.4.0-0` (the `engines` field).
 | --- | --- |
 | `0.2.1-rc.5` | compatible |
 | `0.3.0-rc.2` | compatible |
+| `0.3.0-rc.3` | compatible |
 
 The other releases inside the `engines` range (such as `0.2.1-rc.4` and `0.2.2-alpha.2`)
 were not each exercised, so they are **not** listed (an undeclared release reads as `unknown`). These
@@ -610,6 +637,7 @@ dsh-plugin-upgrader/
 │   │   ├── overview.ts    assembles the overview payload
 │   │   ├── registry.ts    packument fetch / shaping, GitHub tag lists
 │   │   ├── pnpm-tuning.ts appends pnpm's timeout / retry settings to pnpm-workspace.yaml
+│   │   ├── links.ts       repairs the profile's local links before a batch: manifest spec, lockfile, node_modules junction
 │   │   ├── install.ts     one install step plus enabled-state restore
 │   │   ├── bundle.ts      bundle metadata (source kind, i18n fields, icons)
 │   │   ├── repo.ts        repository URL normalisation

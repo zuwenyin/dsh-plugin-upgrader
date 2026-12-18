@@ -277,6 +277,24 @@ manifest 里确实缺这条就补回去，已经装上就只清掉记录，记�
 它宁可失败并留下记录，让下次加载再修一次——把记录清了却没能写回去，
 才是真的没法自愈。
 
+### 升级前先修好 profile 的 `link:` 链接
+
+如果 profile 目录是通过 junction 访问的（例如 `D:\DSH` → `D:\MySoftWare\DSH`），
+pnpm 会按**真实路径**解析 `pnpm-lock.yaml` 里的相对 `link:`。旧 lockfile 里按逻辑路径
+写下的相对链接（如本插件的 `link:../../../DeepseekHarnessWorkspace/...`）就会指到另一个
+目录；下一次 `pnpm add` 重新链接它时，`node_modules/dsh-plugin-upgrader` 变成悬空
+junction，宿主在 reconcile 时找不到这个 bundle，本插件连同「版本」标签一起消失。
+
+所以插件加载时、以及每批升级 / 卸载在第一次调用 pnpm 之前，都会先按 `package.json`
+修好 profile 的本地链接（`src/host/links.ts`）：相对 `link:` / `file:` spec 在逻辑与真实路径解析结果不同
+时改成绝对路径；lockfile 中对应依赖的 `specifier` / `version` 改成从真实 profile 目录
+能解析到的写法；`node_modules` 下悬空或指错的链接重建。只动本地路径依赖，其他依赖的
+值原样保留，lockfile 里没匹配到的行逐字节不变（需要改 `package.json` 时按 DSH 的
+2 空格格式重写）；一切正常时一个字节都不写。加载时只是尽力而为（修了或修不了都只记日志，
+不拦加载）；批前**检测到需要修却修不好**才**停批**，不碰任何插件，并在批次日志和页面
+横幅里说明原因。读不到 profile / manifest / lockfile，或拿不到写入锁时只记一行
+`left alone`，批次照常，由 pnpm 自己裁决。这不是 DSH 版本兼容性问题，不需要版本豁免。
+
 ### enabled 状态保留
 
 卸载会丢掉插件原有的启用 / 禁用状态，因此任何**真的卸载过**插件的步骤都会在装完后
@@ -389,7 +407,7 @@ atomic-write: timed out waiting for the writer lock at …/package.json.lock
 
 | 能力 | 范围 | 说明 |
 | --- | --- | --- |
-| 文件 | **仅 profile 目录** | 读写 `package.json`、写 `package.json.upgrader-journal.json`、读写并短暂持有 `package.json.lock`、向 `pnpm-workspace.yaml` 追加 pnpm 的重试设置并留一份 `.upgrader-bak` 备份。不遍历文件系统，不碰 profile 以外的路径 |
+| 文件 | **仅 profile 目录** | 读写 `package.json`、`pnpm-lock.yaml`（只改本地 `link:` / `file:` 依赖的 `specifier` / `version`）、写 `package.json.upgrader-journal.json`、读写并短暂持有 `package.json.lock`、向 `pnpm-workspace.yaml` 追加 pnpm 的重试设置并留一份 `.upgrader-bak` 备份、读并重建 `node_modules` 下的链接；读取链接目标（可能在 profile 外）的 stat/realpath，但不写 profile 以外的路径。不遍历文件系统 |
 | 网络（出站） | 配置的 npm 源、GitHub API | 只发 `GET`，见下 |
 | 命令 | **仅在点「重启 DSH」时** | 不跑 pnpm（安装动作交给宿主的 `pluginManager`）。唯一一次 spawn 是重启：写一个脱离进程树的助手脚本，用 `cmd.exe /c` 里那句 `start "" /b` 中继出去，由它 `taskkill` 整个应用再重新拉起。拉起应用的那一行先 `set "ELECTRON_RUN_AS_NODE="` 并带上 `--updated`：前者不清干净应用会以无界面模式回来，后者不给的话窗口回来是回来了、但排在别的窗口后面。只有 desktop + Windows 会走到这里，其它情况只显示命令让你自己执行 |
 | 凭据 | **无** | 不读 token，不读 `.npmrc`，不做任何认证。私有源依赖 pnpm 自己的配置 |
@@ -459,6 +477,7 @@ atomic-write: timed out waiting for the writer lock at …/package.json.lock
 | --- | --- |
 | `0.2.1-rc.5` | compatible |
 | `0.3.0-rc.2` | compatible |
+| `0.3.0-rc.3` | compatible |
 
 其余落在 `engines` 范围内的版本（如 `0.2.1-rc.4`、`0.2.2-alpha.2`）没有逐一实测过，所以**不写进去**
 （未声明的版本按 `unknown` 处理）。这是**来源侧的兼容声明**，不代替逐项的操作验收；
@@ -501,6 +520,7 @@ dsh-plugin-upgrader/
 │   │   ├── overview.ts    组装 overview 载荷（含并发上限）
 │   │   ├── registry.ts    registry packument 拉取 / 裁剪、GitHub tag 列表、镜像缺口
 │   │   ├── pnpm-tuning.ts 往 pnpm-workspace.yaml 补 pnpm 的超时 / 重试设置（只追加缺失顶层键）
+│   │   ├── links.ts       批次前修 profile 的本地链接：package.json spec、lockfile、node_modules junction
 │   │   ├── install.ts     单步安装：in-place 替换、remove 回退、enabled 状态恢复
 │   │   ├── manifest.ts    profile package.json 读写、journal、加载时恢复
 │   │   ├── lock.ts        读 profile 写入锁、在锁内改 manifest、把锁超时翻成人话

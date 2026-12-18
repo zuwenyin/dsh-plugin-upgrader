@@ -37,6 +37,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { savedPnpmTuning, savedRegistry, type UpgraderConfig } from './host/config.ts'
 import { writeJson, isLoopbackRequest, readJsonBody } from './host/http.ts'
 import { buildHostInfo, type HostInfo } from './host/hostinfo.ts'
+import { describeLinkRepair, repairProfileLinks } from './host/links.ts'
 import { buildOverview } from './host/overview.ts'
 import { RESTART_DELAY_MS, startRelauncher } from './host/relaunch.ts'
 import { removeStep, runStep, validateStep, type InstallGuard, type StepOutcome } from './host/install.ts'
@@ -409,6 +410,40 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
       job.status = 'finished'
       job.finishedAt = Date.now()
       appendLog(job, 'job failed: plugin manager unavailable')
+      return
+    }
+    /*
+     * Put the profile's linked dependencies right before pnpm gets to run.
+     *
+     * `pnpm add` re-resolves every dependency it is not changing from
+     * `pnpm-lock.yaml`, and on a profile reached through a junction a relative
+     * `link:` entry can point at a directory that no longer exists. That is
+     * what re-pointed this plugin's own linked checkout during a batch and made
+     * the host drop the bundle, taking the Versions tab with it. Repairing the
+     * spec, the lock entry and the `node_modules` link first keeps the next
+     * pnpm run from detaching what it was not asked to touch; an unrepaired
+     * mismatch stops the batch before any plugin is changed.
+     */
+    const links = repairProfileLinks(profileDirFrom())
+    appendLog(job, describeLinkRepair(links))
+    if (links.status === 'failed') {
+      job.total = 1
+      job.done = 1
+      job.failed = 1
+      job.results.push({
+        name: 'profile links',
+        version: '',
+        spec: '',
+        requestId: '',
+        ok: false,
+        stage: 'install',
+        message: links.reason ?? 'link-repair-failed',
+        detail: links.detail,
+      })
+      job.status = 'finished'
+      job.finishedAt = Date.now()
+      job.cacheDirty = true
+      appendLog(job, 'batch stopped before any plugin was changed')
       return
     }
     job.status = 'running'
@@ -924,6 +959,29 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
       // repaired must still load the tab, which is the only way to fix it.
       console.warn(
         `[plugin-upgrader] could not repair an interrupted upgrade: ${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
+  /*
+   * Heal a stale local link on load as well, before any pnpm run gets the
+   * chance to follow it. A plugin can be linked into a profile that moved
+   * behind a junction while its lockfile still records the old relative path;
+   * repairing that here means the next install started from DSH's own Plugins
+   * page cannot detach this bundle either. Best effort only: a profile that
+   * cannot be repaired must still get its tab.
+   */
+  if (dir !== undefined) {
+    try {
+      // Do not hold up startup behind another writer: the batch preflight runs
+      // again, with the normal budget, before pnpm is allowed to run.
+      const links = repairProfileLinks(dir, { waitMs: 0 })
+      if (links.status === 'repaired' || links.status === 'failed') {
+        console.warn(`[plugin-upgrader] ${describeLinkRepair(links)}`)
+      }
+    } catch (error) {
+      console.warn(
+        `[plugin-upgrader] could not check the profile's links: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
   }

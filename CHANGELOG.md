@@ -1,5 +1,38 @@
 # Changelog
 
+## 1.12.2 — 2026-12-18
+
+- **A batch no longer detaches its own `link:`ed checkout.** After the desktop update,
+  `$DSH_HOME` sat behind a junction (`D:\DSH` → `D:\MySoftWare\DSH`). `pnpm add`
+  resolves a relative `link:` in `pnpm-lock.yaml` against the **real** profile path,
+  so the old `link:../../../DeepseekHarnessWorkspace/dsh-plugin-upgrader` entry
+  re-pointed `node_modules/dsh-plugin-upgrader` at
+  `D:\MySoftWare\DeepseekHarnessWorkspace\...` (missing). That dangling junction made
+  the host drop the bundle on its next reconcile, taking the Versions tab with it.
+  This was **not** a DSH 0.3.0-rc.3 compatibility refusal: the bundle was reported as
+  `missing`, not `incompatible-version`, and `engines.dsh` admits rc.3.
+- **Repair before pnpm runs.** `src/host/links.ts` (called at plugin load, best
+  effort, and at the start of every batch, under the profile writer lock) now
+  checks every local `link:` / `file:`
+  dependency against `package.json`: a relative spec whose logical and real
+  resolutions disagree becomes absolute; the lockfile's `specifier` / `version` is
+  rewritten to resolve from the real profile directory; and a dangling or wrongly
+  pointed `node_modules` link is rebuilt. Other dependency values are preserved and
+  lockfile lines outside the matched entry stay byte for byte (a `package.json` spec
+  edit re-serialises the manifest in DSH's 2-space format); a consistent profile is not
+  written, and a needed repair that cannot be applied stops the batch before any plugin
+  is changed (the batch log and banner say why). When the profile, manifest or lockfile
+  cannot be read, or the writer lock is held, the pass logs `left alone` and leaves the
+  decision to pnpm. `test/links.test.ts` adds 18 cases covering a junctioned profile layout, the
+  lockfile rewriter, link rebuilding, the lock-busy path and the log strings.
+  A profile that is already detached cannot load this plugin to repair itself: run
+  `pnpm install` in the profile (pnpm then rewrites the link from the manifest's
+  absolute spec) and reload the page or re-enable the bundle.
+- **DSH 0.3.0-rc.3 declared compatible.** The five `@deepseek-ai/*` devDependencies
+  moved to `^0.3.0-rc.3` and `dsh.compatibility.dshReleases` records `0.3.0-rc.3`
+  after the plugin was exercised on a running rc.3 host. The capability disclosure in
+  both READMEs now lists the `pnpm-lock.yaml` and `node_modules` link work.
+
 ## 1.12.1 — 2026-12-16
 
 - **Runs on DSH 0.3.0-rc.2.** `engines.dsh` ended at `<0.3.0-0`, which excludes every
