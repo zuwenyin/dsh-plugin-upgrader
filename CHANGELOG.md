@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.12.3 — 2026-12-28
+
+- **Runs on DSH 0.4.0-rc.1.** `engines.dsh` ended at `<0.4.0-0`, which excludes every
+  `0.4.0` prerelease, so the host refused to load `dsh-plugin-upgrader@1.12.2`. The range is
+  now `>=0.2.1-rc.3 <0.5.0-0`; no runtime code changed. Verified on a running
+  DSH 0.4.0-rc.1: the bundle loads, is enabled, and the host reports
+  `include:plugin-upgrader` active.
+- **Compatibility declaration.** `dsh.compatibility.dshReleases` now also records
+  `0.4.0-rc.1` as `compatible`. `0.2.1-rc.5`, `0.3.0-rc.2` and `0.3.0-rc.3` stay; other
+  releases inside the range remain `unknown` until they are tested.
+- **Type sources and dev dependencies** moved to DSH `0.4.0-rc.1`.
+
 ## 1.12.2 — 2026-12-18
 
 - **A batch no longer detaches its own `link:`ed checkout.** After the desktop update,
