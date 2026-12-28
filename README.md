@@ -36,6 +36,11 @@ DSH 自带的插件页能装、能卸、能看已安装列表，但缺两件事�
   勾不上也卸不掉。做不到的时候分三种说法：`not-removable`（宿主说这东西本来就不归你删）、
   `stop-profile`（这台宿主没有热更新、这个包由 profile 启动，重启也解不开，只能去 DSH 自带的
   「已安装」页卸）、`bundle-in-use`（重启 DSH 后再试）。
+- **启用 / 停用** —— 每一行都有和官方一致的滑块开关（悬停提示「启用插件」/「停用插件」），直接调宿主的 `setBundleEnabled`
+  （和 DSH 自带「已安装」页同一个开关），只改 profile 里的启用选择，不装卸包、不跑 pnpm。
+  开关锁定的行（`readOnlyReason`：插件管理必需或 patch 定位不唯一）滑块置灰并写明原因；
+  读取异常的插件允许禁用、暂不允许启用。`restart-required` 时给出「重启 DSH」按钮，
+  `overridden`（被更高优先级配置覆盖）明确提示已保存但当前未生效。
 - **版本历史 / 回滚** —— 展开任意插件即可看到已发布的全部版本（含发布时间与引擎要求），点一下切到那个版本。
   每个版本都会先跟你**当前跑的 DSH** 比对一次：装不了的版本会被标出来，切换按钮也是禁用的
   （宿主的兼容性闸门是在 bundle 已经卸下之后才拒绝的，不能让它走到那一步）。
@@ -218,7 +223,7 @@ dsh plugin --profile web add "$PWD"
 | 路由 | 作用 |
 | --- | --- |
 | `GET /api/plugin-upgrader/overview` | 已安装插件 + 各插件已发布版本（registry packument，5 分钟缓存，20 秒超时，最多 4 个并发） |
-| `POST /api/plugin-upgrader/job` | 提交一批升级 / 切换 / 卸载步骤，立即返回 job id |
+| `POST /api/plugin-upgrader/job` | 提交一批升级 / 切换 / 卸载 / 启停步骤，立即返回 job id |
 | `GET /api/plugin-upgrader/job?id=…` | 轮询进度、当前阶段、已用时、逐项结果与实时日志 |
 | `POST /api/plugin-upgrader/cancel` | 中断当前步骤（任何一次安装，包括退回老路径后的重试） |
 | `GET /api/plugin-upgrader/host` | 本进程的 pid 与启动方式，供「重启 DSH」对话框说明怎么重启 |
@@ -411,6 +416,7 @@ atomic-write: timed out waiting for the writer lock at …/package.json.lock
 | 网络（出站） | 配置的 npm 源、GitHub API | 只发 `GET`，见下 |
 | 命令 | **仅在点「重启 DSH」时** | 不跑 pnpm（安装动作交给宿主的 `pluginManager`）。唯一一次 spawn 是重启：写一个脱离进程树的助手脚本，用 `cmd.exe /c` 里那句 `start "" /b` 中继出去，由它 `taskkill` 整个应用再重新拉起。拉起应用的那一行先 `set "ELECTRON_RUN_AS_NODE="` 并带上 `--updated`：前者不清干净应用会以无界面模式回来，后者不给的话窗口回来是回来了、但排在别的窗口后面。只有 desktop + Windows 会走到这里，其它情况只显示命令让你自己执行 |
 | 凭据 | **无** | 不读 token，不读 `.npmrc`，不做任何认证。私有源依赖 pnpm 自己的配置 |
+| 宿主插件管理 | 宿主的 `pluginManager` 服务 | 通过 `installBundle` / `removeBundle` / `setBundleEnabled` 安装、卸载、启停插件（启停只写 profile 开关，由宿主重组插件）；通过 `listBundles` 读取各插件的 `enabled`、`removable`、`readOnlyReason`、`error` |
 
 安装源的选择（`registry` / `customRegistries`）以及重试调参开关（`pnpmTuning`）都由
 **宿主的设置服务**写进 profile 的

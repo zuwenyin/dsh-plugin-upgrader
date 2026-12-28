@@ -150,7 +150,7 @@ export interface JobSnapshot {
    * as an install, so a panel that infers the verb from progress calls an
    * uninstall "downloading and installing".
    */
-  action?: 'upgrade' | 'switch' | 'remove'
+  action?: 'upgrade' | 'switch' | 'remove' | 'enable' | 'disable'
   /** The newest line pnpm printed, so the panel can show actual work. */
   activity?: string
   /** Which registry is being tried, out of how many. */
@@ -175,9 +175,9 @@ export interface JobSnapshot {
 /** One step sent to the host. */
 export interface StepRecord {
   name: string
-  /** Empty on a `remove` step: there is no version to install. */
+  /** Empty on a `remove` / `enable` / `disable` step: there is no version to install. */
   version: string
-  action?: 'upgrade' | 'switch' | 'remove'
+  action?: 'upgrade' | 'switch' | 'remove' | 'enable' | 'disable'
   enabled?: boolean
   approveBuilds?: string[]
 }
@@ -285,6 +285,8 @@ export interface RowActions {
   onSwitch: (row: OverviewRow, version: string) => void
   onApprove: (row: OverviewRow) => void
   onOpenPage?: (name: string) => void
+  /** Switch a bundle's enablement through the host (`enable` / `disable` step). */
+  onToggleEnabled?: (row: OverviewRow, enabled: boolean) => void
   /**
    * Whether this row is the upgrader itself.
    *

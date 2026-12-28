@@ -47,6 +47,13 @@ English · [中文](./README.md)
   `not-removable` (the host says this is not yours to delete), `stop-profile` (no HMR on this host
   and the profile starts this bundle — a restart does not help, uninstall it from DSH's own
   "Installed" page), `bundle-in-use` (restart DSH and try again).
+- **Enable / disable** — every row carries an Enable / Disable slider switch that calls the host's own
+  `setBundleEnabled` (the same switch as DSH's built-in Installed page). It changes only the
+  bundle's enablement in the profile: no install, no uninstall, no pnpm. Rows the host marks
+  `readOnlyReason` (required by plugin management, or unaddressable by the profile patch) have a
+  locked switch with the reason in its tooltip; a bundle whose configuration fails to read can
+  still be disabled, but not enabled. `restart-required` raises the "Restart DSH" button;
+  `overridden` says plainly that the switch was saved but is overridden by a higher layer.
 - **Version history / rollback** — expand any plugin to see every published version
   (with publish date and engine requirement) and switch to it in one click. Every
   version is first checked against the **DSH you are actually running**: releases
@@ -275,7 +282,7 @@ host half:
 | Route | Purpose |
 | --- | --- |
 | `GET /api/plugin-upgrader/overview` | installed plugins plus their published versions (registry packument, 5-minute cache, 20-second timeout, at most 4 concurrent) |
-| `POST /api/plugin-upgrader/job` | queue a batch of upgrade / switch / remove steps, return a job id immediately |
+| `POST /api/plugin-upgrader/job` | queue a batch of upgrade / switch / remove / enable / disable steps, return a job id immediately |
 | `GET /api/plugin-upgrader/job?id=…` | poll progress, current phase, elapsed time, per-plugin results and the live log |
 | `POST /api/plugin-upgrader/cancel` | abort the step in flight, whichever install is running |
 | `GET /api/plugin-upgrader/host` | this process's pid and how it was started, for the "restart DSH" dialog |
@@ -507,6 +514,7 @@ report does not have to read the source to find out.
 | Network (outbound) | the configured npm registry, the GitHub API | `GET` only, see below |
 | Commands | **only when "Restart DSH" is pressed** | No pnpm runs from here (installs go through the host's `pluginManager`). The one spawn is the restart: a helper script is written and sent out of the process tree with `start "" /b` inside a `cmd.exe /c` line, and it kills the whole app and starts it again. The line that starts the app clears `ELECTRON_RUN_AS_NODE` first, or the app would come back headless, and passes `--updated`, or the window comes back behind whatever else is open. Only desktop + Windows gets there; everywhere else shows you the command to run yourself |
 | Credentials | **none** | No tokens, no `.npmrc` reads, no authentication. Private registries rely on pnpm's own configuration |
+| Host plugin manager | the host's `pluginManager` service | Installs, removes, and enables/disables bundles through `installBundle` / `removeBundle` / `setBundleEnabled` (toggling writes only the profile switch and lets the host recompose plugins); reads `enabled`, `removable`, `readOnlyReason`, and `error` through `listBundles` |
 
 The registry choice (`registry` / `customRegistries`) and the retry-tuning switch
 (`pnpmTuning`) are written into the profile's `cordis.patch.yml` by the **host's settings

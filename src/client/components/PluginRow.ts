@@ -30,7 +30,7 @@ export function PluginRow(props: PluginRowProps): unknown {
   const React = getReact()
   const { row, t, busy, picked, onToggle, onUpgrade, onSwitch, onApprove, onOpenPage } = props
   const { self, onInstallSelf } = props
-  const { onRetryHistory } = props
+  const { onRetryHistory, onToggleEnabled } = props
   const [open, setOpen] = React.useState(false)
   const versions = Array.isArray(row.versions) ? row.versions : []
   const hasHistory = versions.length > 0
@@ -84,6 +84,26 @@ export function PluginRow(props: PluginRowProps): unknown {
    * which version it means, because it is not the newest one.
    */
   const target = row.recommended ?? row.latest
+  const readOnlyReason = row.readOnlyReason
+  const hasError = row.error !== undefined && row.error !== null
+  /**
+   * Mirrors the official Installed page's switch lock: a row the profile patch
+   * cannot address is locked either way, and a bundle that fails to read cannot
+   * be switched on — though an enabled one can still be switched off.
+   */
+  const toggleLocked = readOnlyReason !== undefined || (row.enabled === false && hasError)
+  const toggleTitle =
+    readOnlyReason !== undefined
+      ? readOnlyReason === 'management-required'
+        ? t('toggleReadOnlyManagement')
+        : readOnlyReason === 'unaddressable'
+          ? t('toggleReadOnlyUnaddressable')
+          : readOnlyReason
+      : row.enabled === false && hasError
+        ? t('toggleEnableHasError')
+        : row.enabled === false
+          ? t('enableToggleHint')
+          : t('disableToggleHint')
 
   return h(
     'div',
@@ -119,7 +139,7 @@ export function PluginRow(props: PluginRowProps): unknown {
           'div',
           { className: 'dsh-pu-name' },
           h('span', { title: row.name }, row.title === row.name ? row.name : `${row.title} · ${row.name}`),
-          row.enabled === false ? h('span', { className: 'dsh-pu-tag' }, 'off') : null,
+          row.enabled === false ? h('span', { className: 'dsh-pu-tag' }, t('offTag')) : null,
           row.upgradable ? h('span', { className: 'dsh-pu-tag is-new' }, t('upgradable')) : null,
         ),
         h(
@@ -218,6 +238,25 @@ export function PluginRow(props: PluginRowProps): unknown {
       h(
         'div',
         { className: 'dsh-pu-row-actions' },
+        typeof onToggleEnabled === 'function' && row.installed !== false
+          ? h(
+              'button',
+              {
+                type: 'button',
+                role: 'switch',
+                'aria-checked': row.enabled !== false,
+                'aria-label': `${row.enabled === false ? t('enablePlugin') : t('disablePlugin')}: ${row.name}`,
+                className: 'dsh-pu-switch',
+                disabled: busy || toggleLocked,
+                title: toggleTitle,
+                onClick: () => {
+                  if (busy || toggleLocked) return
+                  onToggleEnabled(row, row.enabled === false)
+                },
+              },
+              h('span', { className: 'dsh-pu-switch-thumb' }),
+            )
+          : null,
         row.upgradable && target !== undefined
           ? h(
               'button',

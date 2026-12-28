@@ -47,7 +47,7 @@ interface JobRecord {
      * the phase alone therefore names the wrong action, so the panel is told the
      * verb separately instead of guessing it from the progress.
      */
-    action?: 'upgrade' | 'switch' | 'remove';
+    action?: 'upgrade' | 'switch' | 'remove' | 'enable' | 'disable';
     /**
      * The last thing pnpm printed, trimmed.
      *

@@ -49,9 +49,10 @@ export interface StepOutcome {
 /**
  * Allowed per-step actions.
  *
- * `remove` is dispatched to `removeStep` by the job runner rather than to
- * `runStep`; it is in this set because the request validator is the only place
- * that decides whether a step is worth starting at all.
+ * `remove`, `enable` and `disable` are dispatched to `removeStep` / `toggleStep`
+ * by the job runner rather than to `runStep`; they are in this set because the
+ * request validator is the only place that decides whether a step is worth
+ * starting at all.
  */
 export declare const ACTIONS: Set<string>;
 /**
@@ -137,11 +138,26 @@ export declare function runStep(manager: PluginManager, step: StepRecord, log: L
  */
 export declare function removeStep(manager: PluginManager, step: Pick<StepRecord, 'name'>, log: LogSink): Promise<StepOutcome>;
 /**
+ * Enable or disable one bundle through the manager, never installing or removing.
+ *
+ * Separate from `runStep` for the same reason `removeStep` is: `runStep`'s promise
+ * is that a version ends up on disk, and its repair path would fight a disable.
+ * Here the only thing asked of the host is `setBundleEnabled`, and every refusal
+ * is reported with the manager's own code and diagnostic.
+ *
+ * @param manager - the plugin manager.
+ * @param step - the bundle to switch.
+ * @param enabled - `true` to enable it, `false` to disable it.
+ * @param log - progress sink.
+ * @returns the outcome, in the same shape the panel already reads.
+ */
+export declare function toggleStep(manager: PluginManager, step: Pick<StepRecord, 'name'>, enabled: boolean, log: LogSink): Promise<StepOutcome>;
+/**
  * Whether a step names something this plugin is willing to install.
  *
- * A `remove` step names a bundle and nothing else — there is no version to
- * install, and demanding one would make the whole action unreachable through
- * the request validator.
+ * A `remove`, `enable` or `disable` step names a bundle and nothing else — there
+ * is no version to install, and demanding one would make those actions
+ * unreachable through the request validator.
  *
  * @param step - one element of the request body.
  * @returns an error code, or undefined when valid.

@@ -116,3 +116,18 @@ test('a snapshot with no verb keeps the install wording', () => {
   // be worse than the generic wording, which is what an upgrade shows.
   assert.deepEqual(phaseKeys(undefined, 'installing'), { phase: 'phaseInstalling', hint: 'slowHint' })
 })
+
+test('an enable or disable step never reads as an install or a removal', () => {
+  assert.deepEqual(phaseKeys('enable', 'waiting'), { phase: 'phaseEnabling', hint: 'slowHintToggle' })
+  assert.deepEqual(phaseKeys('disable', 'waiting'), { phase: 'phaseDisabling', hint: 'slowHintToggle' })
+  /*
+   * `setBundleEnabled` runs no pnpm, so `phase` normally stays `waiting` — but a
+   * stray chunk must never turn the label into "downloading and installing".
+   */
+  assert.equal(phaseKeys('enable', 'installing').phase, 'phaseEnabling')
+  assert.equal(phaseKeys('disable', 'installing').phase, 'phaseDisabling')
+  assert.equal(phaseKeys('enable', 'verifying').phase, 'phaseEnabling')
+  assert.equal(phaseKeys('disable', 'verifying').phase, 'phaseDisabling')
+  assert.deepEqual(phaseKeys('disable', 'applying'), { phase: 'phaseApplying', hint: 'slowHintToggle' })
+  assert.deepEqual(phaseKeys('enable', 'cancelling'), { phase: 'phaseCancelling', hint: 'slowHintToggle' })
+})

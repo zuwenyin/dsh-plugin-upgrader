@@ -40,7 +40,7 @@ import { buildHostInfo, type HostInfo } from './host/hostinfo.ts'
 import { describeLinkRepair, repairProfileLinks } from './host/links.ts'
 import { buildOverview } from './host/overview.ts'
 import { RESTART_DELAY_MS, startRelauncher } from './host/relaunch.ts'
-import { removeStep, runStep, validateStep, type InstallGuard, type StepOutcome } from './host/install.ts'
+import { removeStep, runStep, toggleStep, validateStep, type InstallGuard, type StepOutcome } from './host/install.ts'
 import { profileDirFrom, recoverPendingDrops, setProfileDir } from './host/manifest.ts'
 import { applyTuning, type TuningResult } from './host/pnpm-tuning.ts'
 import { nextPhase, type Phase } from './host/progress.ts'
@@ -184,7 +184,7 @@ interface JobRecord {
    * the phase alone therefore names the wrong action, so the panel is told the
    * verb separately instead of guessing it from the progress.
    */
-  action?: 'upgrade' | 'switch' | 'remove'
+  action?: 'upgrade' | 'switch' | 'remove' | 'enable' | 'disable'
   /**
    * The last thing pnpm printed, trimmed.
    *
@@ -274,9 +274,9 @@ export function sharedRegistryCache(): { packuments: Map<string, PackumentEntry>
 /** One step as the request body carries it, before validation. */
 interface RawStep {
   name: string
-  /** Absent on a `remove` step: there is no version to install. */
+  /** Absent on a `remove` / `enable` / `disable` step: there is no version to install. */
   version?: string
-  action?: 'upgrade' | 'switch' | 'remove'
+  action?: 'upgrade' | 'switch' | 'remove' | 'enable' | 'disable'
   enabled?: boolean
   approveBuilds?: string[]
 }
@@ -424,27 +424,37 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
      * pnpm run from detaching what it was not asked to touch; an unrepaired
      * mismatch stops the batch before any plugin is changed.
      */
-    const links = repairProfileLinks(profileDirFrom())
-    appendLog(job, describeLinkRepair(links))
-    if (links.status === 'failed') {
-      job.total = 1
-      job.done = 1
-      job.failed = 1
-      job.results.push({
-        name: 'profile links',
-        version: '',
-        spec: '',
-        requestId: '',
-        ok: false,
-        stage: 'install',
-        message: links.reason ?? 'link-repair-failed',
-        detail: links.detail,
-      })
-      job.status = 'finished'
-      job.finishedAt = Date.now()
-      job.cacheDirty = true
-      appendLog(job, 'batch stopped before any plugin was changed')
-      return
+    /*
+     * Only pnpm batches need link repair and pnpm retry tuning. A toggle-only
+     * batch never spawns pnpm, and `setBundleEnabled` must not be blocked by an
+     * unrelated broken `link:` entry in the profile.
+     */
+    const pnpmBatch = steps.some(
+      (step) => step.action !== 'remove' && step.action !== 'enable' && step.action !== 'disable',
+    )
+    if (pnpmBatch) {
+      const links = repairProfileLinks(profileDirFrom())
+      appendLog(job, describeLinkRepair(links))
+      if (links.status === 'failed') {
+        job.total = 1
+        job.done = 1
+        job.failed = 1
+        job.results.push({
+          name: 'profile links',
+          version: '',
+          spec: '',
+          requestId: '',
+          ok: false,
+          stage: 'install',
+          message: links.reason ?? 'link-repair-failed',
+          detail: links.detail,
+        })
+        job.status = 'finished'
+        job.finishedAt = Date.now()
+        job.cacheDirty = true
+        appendLog(job, 'batch stopped before any plugin was changed')
+        return
+      }
     }
     job.status = 'running'
     job.heartbeatAt = Date.now()
@@ -461,50 +471,65 @@ export function apply(ctx: HostContext, config?: UpgraderConfig): void {
        * another writer, a read-only profile, or a user who turned the switch off
        * all leave the file alone and the batch runs exactly as it did before.
        */
-      if (savedPnpmTuning(config)) {
+      if (pnpmBatch && savedPnpmTuning(config)) {
         const tuning = applyTuning(profileDirFrom())
         appendLog(job, describeTuning(tuning))
       }
       for (const step of steps) {
         if (job.cancelled) break
         const removal = step.action === 'remove'
-        job.current = removal ? step.name : `${step.name}@${step.version}`
-        job.action = removal ? 'remove' : step.action === 'switch' ? 'switch' : 'upgrade'
+        const toggling = step.action === 'enable' || step.action === 'disable'
+        job.current = removal || toggling ? step.name : `${step.name}@${step.version}`
+        job.action = removal
+          ? 'remove'
+          : toggling
+            ? step.action
+            : step.action === 'switch'
+              ? 'switch'
+              : 'upgrade'
         job.stepStartedAt = Date.now()
         job.phase = 'waiting'
         job.activity = undefined
         job.attempt = undefined
         appendLog(job, `→ ${job.current}`)
         /*
-         * A removal is not an install with a different verb. `runStep` ends by
-         * making sure a version is on disk — that is what an upgrade wants and
-         * exactly what a removal does not: it would reinstall the package the
-         * user asked to be rid of. `removeStep` shares the log, the outcome
+         * Neither a removal nor a switch is an install with a different verb.
+         * `runStep` ends by making sure a version is on disk — that is what an
+         * upgrade wants and exactly what a removal does not (it would reinstall
+         * the package the user asked to be rid of), and what a disable wants
+         * even less. `removeStep` and `toggleStep` share the log, the outcome
          * shape and the job record, and nothing else.
          *
          * The install step is rebuilt rather than spread, so its action can only
          * ever be one of the two install verbs; `runStep` has no branch for
-         * `remove` and must not be handed one.
+         * `remove` or `enable`/`disable` and must not be handed one.
          */
         const outcome = removal
           ? await removeStep(manager, step, (message) => appendLog(job, message))
-          : await runStep(
-              manager,
-              {
-                name: step.name,
-                version: step.version ?? '',
-                ...(step.action === 'switch' ? { action: 'switch' as const } : {}),
-                ...(step.enabled === undefined ? {} : { enabled: step.enabled }),
-                ...(step.approveBuilds === undefined ? {} : { approveBuilds: step.approveBuilds }),
-              },
-              (message) => appendLog(job, message),
-              (requestId) => {
-                job.requestIds.push(requestId)
-                store.inFlight = { requestId }
-              },
-              chosenRegistry(),
-              buildGuard(),
-            )
+          : toggling
+            ? await toggleStep(
+                manager,
+                step,
+                step.action === 'enable',
+                (message) => appendLog(job, message),
+              )
+            : await runStep(
+                manager,
+                {
+                  name: step.name,
+                  version: step.version ?? '',
+                  ...(step.action === 'switch' ? { action: 'switch' as const } : {}),
+                  ...(step.enabled === undefined ? {} : { enabled: step.enabled }),
+                  ...(step.approveBuilds === undefined ? {} : { approveBuilds: step.approveBuilds }),
+                },
+                (message) => appendLog(job, message),
+                (requestId) => {
+                  job.requestIds.push(requestId)
+                  store.inFlight = { requestId }
+                },
+                chosenRegistry(),
+                buildGuard(),
+              )
         store.inFlight = null
         job.heartbeatAt = Date.now()
         job.results.push(outcome)

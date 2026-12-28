@@ -34,7 +34,7 @@ const CLOCK_MS = 1000
  * through the same states as an install (it verifies the lockfile, it rewrites
  * the profile), so the panel has to be told the verb. Splitting this out of the
  * component keeps it a pure function and therefore testable — the mistake it
- * exists to prevent is a removal reported as "downloading and installing".
+ * exists to prevent is a removal or a switch reported as "downloading and installing".
  *
  * @param action - the verb of the current step, when the host reported one.
  * @param phase - where pnpm is, when the host reported anything.
@@ -44,6 +44,18 @@ export function phaseKeys(
   action: JobSnapshot['action'],
   phase: JobSnapshot['phase'],
 ): { phase: string; hint: string } {
+  if (action === 'enable' || action === 'disable') {
+    const hint = 'slowHintToggle'
+    if (phase === 'cancelling') return { phase: 'phaseCancelling', hint }
+    if (phase === 'applying') return { phase: 'phaseApplying', hint }
+    /*
+     * `setBundleEnabled` never runs pnpm, and its events carry no request id of
+     * this job's — so `phase` stays `waiting` for the whole switch. Falling
+     * through to `phaseWaiting` ("Preparing") would say "preparing" while the
+     * switch is the only thing happening.
+     */
+    return { phase: action === 'enable' ? 'phaseEnabling' : 'phaseDisabling', hint }
+  }
   const removing = action === 'remove'
   const hint = removing ? 'slowHintRemove' : 'slowHint'
   if (phase === 'installing') return { phase: removing ? 'phaseRemoving' : 'phaseInstalling', hint }

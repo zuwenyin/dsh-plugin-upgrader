@@ -1,5 +1,43 @@
 # Changelog
 
+## 1.13.0 — 2026-12-28
+
+- **Enable / disable any installed plugin on the Versions tab.** Every row now carries a slider
+  switch that calls the host's own `pluginManager.setBundleEnabled` — the exact call DSH's built-in
+  **Installed** tab makes. Switching a plugin off or on writes only its enablement selection in the
+  profile (`cordis.patch.yml`); nothing is installed, uninstalled, or handed to pnpm, and the plugin
+  stays in the list so you can switch it back on.
+- **The slider looks and behaves like DSH's own `Switch`.** It is a `role="switch"` capsule (36×20)
+  with a sliding thumb (16×16), the same dimensions and theme tokens as `ui-primitives`' `Switch`
+  (`--dsw-alias-border-l3`, `--dsw-alias-brand-primary`, `--dsw-alias-switch-thumb`,
+  `--dsw-alias-label-primary-foreground`). It carries an accessible localized name
+  (`Enable <name>` / `启用插件: <name>`), a hover tooltip explaining what it will do or why it is
+  locked, and a small `off` / `已停用` tag beside disabled plugins.
+- **Locking and error rules match the official page.** Rows with `readOnlyReason`
+  (`management-required` or `unaddressable`) have a disabled slider and a plain-language reason.
+  A bundle whose configuration fails to read can still be switched **off** (often the way out of a
+  bad plugin), but not switched **on** — `unsupported-platform` blocks enabling too, and a missing
+  bundle with an `installTarget` is left to the host's catalog install path as on the official page.
+  The host enforces the same rules again on `toggleStep`, so a stale page cannot override a lock.
+- **Toggle steps run through their own path, not `runStep` and not pnpm.** `enable` / `disable` are
+  new actions on `POST job` (same loopback-only gate and `409 busy` single-batch lock as upgrades and
+  removals), handled by a new `toggleStep` in `src/host/install.ts`. Toggle-only batches skip
+  `link:` repair and pnpm retry tuning entirely because no pnpm process is started. A batch that
+  mixes upgrades with toggles still repairs links and applies tuning once, before the batch runs.
+- **Outcomes tell apart applied, restart-needed, overridden, and failed.** `applied` refreshes the
+  overview and leaves no banner. `restart-required` shows the restart banner and raises the existing
+  **Restart DSH** button (`restartPending` stays governed by restart-required only, per rule §16).
+  `overridden` — saved, but a higher-priority layer wins — reports `ok: true`, shows a warning that
+  the switch was saved but is not in effect yet, and never raises the restart button. Failures show
+  the host's diagnostic plus its code, with writer-lock timeouts translated to plain language (§8)
+  and hints for `bundle-in-use` and `stop-profile`; cancellation is reported as cancelled rather
+  than as a failed enable. The job panel's slow-operation hint and result labels have their own
+  localized enable/disable wording in both Chinese and English.
+- **Tests.** New `test/toggle-step.test.ts` (15 cases) and `test/toggle-row.test.ts` (6 cases) plus
+  job-panel label checks cover lock rules, broken-bundle asymmetry, outcome mapping, request
+  validation, slider DOM and disabled/busy states, and mutation checks. Verified live on DSH
+  0.4.0-rc.1. 471 tests.
+
 ## 1.12.3 — 2026-12-28
 
 - **Runs on DSH 0.4.0-rc.1.** `engines.dsh` ended at `<0.4.0-0`, which excludes every

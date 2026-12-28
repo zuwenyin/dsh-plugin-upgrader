@@ -73,11 +73,12 @@ export interface StepOutcome {
 /**
  * Allowed per-step actions.
  *
- * `remove` is dispatched to `removeStep` by the job runner rather than to
- * `runStep`; it is in this set because the request validator is the only place
- * that decides whether a step is worth starting at all.
+ * `remove`, `enable` and `disable` are dispatched to `removeStep` / `toggleStep`
+ * by the job runner rather than to `runStep`; they are in this set because the
+ * request validator is the only place that decides whether a step is worth
+ * starting at all.
  */
-export const ACTIONS = new Set<string>(['upgrade', 'switch', 'remove'])
+export const ACTIONS = new Set<string>(['upgrade', 'switch', 'remove', 'enable', 'disable'])
 
 /**
  * What a rollback ended up doing.
@@ -235,6 +236,19 @@ function restartHint(enabled: boolean | undefined, verb: 'upgrade' | 'remove'): 
 const STOP_PROFILE_HINT =
   '当前宿主没有热更新，而这个插件由 profile 启动，进程内卸载不掉；请在 DSH 自带的「已安装」页里卸载 / ' +
   'this host has no hot reload and the profile itself starts this bundle, so it cannot be unloaded in-process; remove it from the Installed page DSH ships with'
+
+/** Why a bundle's switch could not be flipped here, in both languages. */
+const TOGGLE_MANAGEMENT_REQUIRED_HINT =
+  '这是宿主插件管理本身需要的插件，开关被锁定 / plugin management itself requires this bundle, so its switch is locked'
+const TOGGLE_UNADDRESSABLE_HINT =
+  '当前 profile 的 patch 无法唯一定位这一项，启停不了 / the profile patch cannot address this bundle uniquely, so it cannot be toggled'
+const TOGGLE_ERROR_HINT =
+  '这个插件包的配置当前读取失败，修复或升级后再启用 / this bundle could not be read, fix or upgrade it before enabling it'
+const TOGGLE_IN_USE_HINT =
+  '加载器仍持有它的插件行；重启 DSH 后再启停 / the loader still holds its plugin row; restart DSH and try again'
+const TOGGLE_STOP_PROFILE_HINT =
+  '当前宿主没有热更新，而这个插件由 profile 启动，进程内改不了它的开关；请在 DSH 自带的「已安装」页里启停 / ' +
+  'this host has no hot reload and the profile itself starts this bundle, so its switch cannot change in-process; switch it from the Installed page DSH ships with'
 
 /**
  * Read whether the manager currently reads a bundle as enabled.
@@ -1209,6 +1223,125 @@ export async function removeStep(
 }
 
 /**
+ * Enable or disable one bundle through the manager, never installing or removing.
+ *
+ * Separate from `runStep` for the same reason `removeStep` is: `runStep`'s promise
+ * is that a version ends up on disk, and its repair path would fight a disable.
+ * Here the only thing asked of the host is `setBundleEnabled`, and every refusal
+ * is reported with the manager's own code and diagnostic.
+ *
+ * @param manager - the plugin manager.
+ * @param step - the bundle to switch.
+ * @param enabled - `true` to enable it, `false` to disable it.
+ * @param log - progress sink.
+ * @returns the outcome, in the same shape the panel already reads.
+ */
+export async function toggleStep(
+  manager: PluginManager,
+  step: Pick<StepRecord, 'name'>,
+  enabled: boolean,
+  log: LogSink,
+): Promise<StepOutcome> {
+  const name = step.name
+  const base = { name, version: '', spec: name, requestId: '', ok: false }
+  log(`${enabled ? 'enable' : 'disable'} ${name}`)
+  const entry = await bundleOf(manager, name)
+  /*
+   * The official page's lock conditions, checked before the manager is asked:
+   * a bundle the profile patch cannot address is locked in both directions,
+   * and a bundle whose patch fails to read cannot be switched on (it can still
+   * be switched off, which is often how the user gets it out of the way).
+   */
+  if (entry?.readOnlyReason !== undefined) {
+    const reason = entry.readOnlyReason
+    const detail =
+      reason === 'management-required'
+        ? TOGGLE_MANAGEMENT_REQUIRED_HINT
+        : reason === 'unaddressable'
+          ? TOGGLE_UNADDRESSABLE_HINT
+          : reason
+    log(`  ! ${name} cannot be toggled (${reason})`)
+    return { ...base, application: 'failed', changed: false, stage: 'enable', message: reason, detail }
+  }
+  /*
+   * The official page's exact `enableDisabled` formula: a read error blocks
+   * switching on, except a `missing` bundle with an install target (which goes
+   * through catalog install instead of `setBundleEnabled`).
+   */
+  if (
+    enabled &&
+    entry !== undefined &&
+    entry.enabled !== true &&
+    entry.error !== undefined &&
+    (entry.error.code === 'unsupported-platform' ||
+      !(entry.availability === 'missing' && entry.installTarget !== undefined))
+  ) {
+    log(`  ! ${name} cannot be enabled while its manifest has an error (${entry.error.code})`)
+    return {
+      ...base,
+      application: 'failed',
+      changed: false,
+      stage: 'enable',
+      message: entry.error.code,
+      detail: entry.error.diagnostic === undefined ? TOGGLE_ERROR_HINT : describeFailure(entry.error.diagnostic),
+    }
+  }
+  let result: ChangeResult | undefined
+  let failure: unknown
+  try {
+    result = await manager.setBundleEnabled(name, enabled)
+  } catch (error) {
+    failure = error
+  }
+  const code =
+    codeOf(result) ??
+    codeOf(failure) ??
+    (failure === undefined ? undefined : 'operation-error')
+  const rawDetail = detailOf(failure) ?? result?.error?.diagnostic
+  const detail =
+    rawDetail !== undefined
+      ? describeFailure(rawDetail)
+      : code === IN_USE
+        ? TOGGLE_IN_USE_HINT
+        : code === 'stop-profile'
+          ? TOGGLE_STOP_PROFILE_HINT
+          : undefined
+  const application = result?.application ?? (failure === undefined ? undefined : 'failed')
+  /*
+   * `overridden` means the profile selection was saved, and another layer wins
+   * so it is not running yet. That is a saved change with a warning, not a
+   * failed write — reporting `ok: false` would send the user to retry a write
+   * that already succeeded. It is never `restart-required`, so it never raises
+   * the restart button either.
+   */
+  const ok =
+    code === undefined &&
+    result?.error === undefined &&
+    (application === 'applied' || application === 'restart-required' || application === 'overridden')
+  const message = ok
+    ? undefined
+    : (code ?? (application === 'cancelled' ? 'cancelled' : enabled ? 'enable-failed' : 'disable-failed'))
+  const outcome = {
+    ...base,
+    ok,
+    ...(result?.enabled === undefined ? {} : { enabled: result.enabled }),
+    application,
+    changed: result?.changed === true,
+    stage: result?.stage ?? 'enable',
+    restartReason: result?.restartReason,
+    message,
+    detail,
+    warnings: result?.warnings,
+  }
+  if (!ok) {
+    log(`  ! ${name} was not ${enabled ? 'enabled' : 'disabled'} (${outcome.message}${detail === undefined ? '' : `: ${detail}`})`)
+  } else if (application === 'overridden') {
+    log(`  ! ${name} saved as ${enabled ? 'enabled' : 'disabled'}, but a higher-priority layer overrides it`)
+  }
+  return outcome
+}
+
+/**
  * The diagnostic text a thrown failure carries, when it carries one.
  *
  * @param failure - the caught error.
@@ -1225,9 +1358,9 @@ function detailOf(failure: unknown): string | undefined {
 /**
  * Whether a step names something this plugin is willing to install.
  *
- * A `remove` step names a bundle and nothing else — there is no version to
- * install, and demanding one would make the whole action unreachable through
- * the request validator.
+ * A `remove`, `enable` or `disable` step names a bundle and nothing else — there
+ * is no version to install, and demanding one would make those actions
+ * unreachable through the request validator.
  *
  * @param step - one element of the request body.
  * @returns an error code, or undefined when valid.
@@ -1238,7 +1371,7 @@ export function validateStep(step: unknown): string | undefined {
   if (typeof record.name !== 'string') return 'invalid-step'
   const action = record.action === undefined ? undefined : String(record.action)
   if (action !== undefined && !ACTIONS.has(action)) return 'invalid-action'
-  if (action === 'remove') return undefined
+  if (action === 'remove' || action === 'enable' || action === 'disable') return undefined
   if (typeof record.version !== 'string') return 'invalid-step'
   return undefined
 }

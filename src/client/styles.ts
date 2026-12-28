@@ -135,6 +135,12 @@ export const CSS = `
 .dsh-pu-vers b { color: var(--dsw-alias-label-primary); font-weight: 600; }
 .dsh-pu-vers i { font-style: normal; color: var(--dsw-alias-label-tertiary); }
 .dsh-pu-row-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.dsh-pu-switch { box-sizing: border-box; position: relative; flex: 0 0 auto; width: 36px; height: 20px; padding: 2px; border: 0; border-radius: 999px; corner-shape: round; background: var(--dsw-alias-border-l3, rgba(128, 128, 128, 0.4)); cursor: pointer; transition: background-color 120ms ease; }
+.dsh-pu-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary); }
+.dsh-pu-switch:disabled { cursor: default; opacity: 0.5; }
+.dsh-pu-switch:focus-visible { outline: var(--dsw-focus-ring-width, 2px) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary, var(--dsw-alias-brand-primary))); outline-offset: 2px; }
+.dsh-pu-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-switch-thumb, #ffffff); transition: transform 120ms ease; }
+.dsh-pu-switch[aria-checked='true'] .dsh-pu-switch-thumb { background: var(--dsw-alias-label-primary-foreground, #ffffff); transform: translateX(16px); }
 .dsh-pu-hist { border-top: 1px dashed var(--dsw-alias-border-l1); background: var(--dsh-pu-surface-2); background: color-mix(in srgb, var(--dsh-pu-surface-2) var(--dsh-pu-surface-fill), transparent); padding: 8px 12px 10px; }
 .dsh-pu-hist-head { display: flex; align-items: center; gap: 8px; justify-content: flex-start; font-size: 11px; color: var(--dsw-alias-label-secondary); padding-bottom: 6px; }
 .dsh-pu-hist-head .dsh-pu-mono { margin-left: auto; }

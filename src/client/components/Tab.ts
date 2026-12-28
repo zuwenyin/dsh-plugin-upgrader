@@ -212,6 +212,14 @@ export function Tab(props: TabProps): unknown {
       } else if (settled?.results?.some((result) => result.application === 'restart-required') === true) {
         setBanner({ tone: 'warn', text: t('restart') })
         setRestartPending(true)
+      } else if (settled?.results?.some((result) => result.application === 'overridden') === true) {
+        /*
+         * Saved, but a higher layer still decides this switch, so it is not
+         * running yet. Not a failure (the write succeeded) and not
+         * `restart-required` — `restartPending` stays false (rule §16), and
+         * `restartHint` below only rides with `restartPending`.
+         */
+        setBanner({ tone: 'warn', text: t('overriddenToggle') })
       } else if (replacedAppearance(settled?.results)) {
         /**
          * An appearance plugin was replaced, so the page is now wearing the
@@ -514,6 +522,16 @@ export function Tab(props: TabProps): unknown {
   }
 
   /**
+   * Enable or disable one row through the host's own switch.
+   *
+   * Like `removePicked`, a toggle step carries no version: nothing is installed
+   * or removed, only the bundle's enablement changes (`toggleStep`).
+   */
+  const toggleRowEnabled = (row: OverviewRow, enabled: boolean): void => {
+    void run([{ name: row.name, version: '', action: enabled ? 'enable' : 'disable' }], row.name)
+  }
+
+  /**
    * Put what this tab knows on the clipboard, as markdown.
    *
    * The point is a bug report someone can paste without transcribing versions
@@ -661,7 +679,7 @@ export function Tab(props: TabProps): unknown {
             className: `dsh-pu-banner${banner.tone === 'err' ? ' is-err' : banner.tone === 'warn' ? ' is-warn' : ''}`,
           },
           h('span', null, banner.text),
-          banner.tone === 'warn' ? h('span', null, t('restartHint')) : null,
+          banner.tone === 'warn' && restartPending ? h('span', null, t('restartHint')) : null,
           /**
            * The restart button belongs to the restart banner only. A `warn`
            * banner is also raised for "the reload was stopped" and for "this
@@ -817,6 +835,7 @@ export function Tab(props: TabProps): unknown {
               onSwitch: switchOne,
               onApprove: approveAndRetry,
               onOpenPage: typeof props.openPackage === 'function' ? props.openPackage : undefined,
+              onToggleEnabled: toggleRowEnabled,
               self: row.name === SELF_NAME,
               onInstallSelf: installSelf,
               onRetryHistory: () => reload(true),
