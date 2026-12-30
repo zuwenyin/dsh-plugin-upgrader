@@ -1,7 +1,7 @@
 # dsh-plugin-upgrader
 
 [![npm](https://img.shields.io/npm/v/dsh-plugin-upgrader.svg)](https://www.npmjs.com/package/dsh-plugin-upgrader)
-[![license](https://img.shields.io/npm/l/dsh-plugin-upgrader.svg)](./LICENSE)
+[![license](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](./LICENSE)
 [![dsh.so install verified](https://cdn.dsh.so/badge/install/dsh-plugin-upgrader@0.2.1-rc.5.svg)](https://www.dsh.so/artifact/dsh-plugin-upgrader/)
 [![dsh.so risk: low](https://cdn.dsh.so/badge/dsh-plugin-upgrader.svg)](https://www.dsh.so/artifact/dsh-plugin-upgrader/)
 [![DSH Market listed](https://raw.githubusercontent.com/2BingLing/dsh-market/master/assets/readme/badge-listed-en.svg)](https://dsh.market/)
@@ -731,4 +731,4 @@ hot-reload — reload it without restarting the app by calling
 
 ## License
 
-[MIT](./LICENSE)
+[MITNC-1.0 (MIT + NO CLAUDE)](./LICENSE)

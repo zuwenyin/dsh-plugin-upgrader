@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.13.1 — 2026-12-30
+
+- **License changed to MITNC-1.0 (MIT + NO CLAUDE).** `LICENSE` now carries the MITNC-1.0 text:
+  MIT-style rights to use, copy, modify, merge, publish, distribute, sublicense, and sell —
+  for everyone except Anthropic, PBC, its affiliates, and the officers, employees, contractors,
+  crawlers, models, and products acting for them (including Claude, Claude Code, and ClaudeBot).
+  All rights, including text-and-data-mining rights, are reserved against those excluded parties.
+  The copyright holder stays `zuwenyin`. MITNC is source-available, not OSI open source.
+- **Packaging metadata follows.** `package.json` now uses npm's custom-license form
+  `"license": "SEE LICENSE IN LICENSE"` (the license text declares
+  `SPDX-License-Identifier: LicenseRef-MITNC-1.0`). Both READMEs show a MITNC-1.0 badge and link
+  the license section to MITNC-1.0 instead of MIT.
+- **No runtime code changed.** `lib/` is untouched; 471 tests pass.
+
 ## 1.13.0 — 2026-12-28
 
 - **Enable / disable any installed plugin on the Versions tab.** Every row now carries a slider
