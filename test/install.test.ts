@@ -137,6 +137,32 @@ test('a plain install asks for the exact version and reports success', async () 
   assert.deepEqual(log, ['install pkg@1.2.3'])
 })
 
+test('a stale upgrade cannot downgrade a bundle updated during the compatibility check', async () => {
+  const bundle = { name: 'pkg', version: '1.0.0', installed: true, enabled: true } as BundleInfo
+  const { manager, calls } = fakeManager({ bundles: [bundle] })
+  const step = { name: 'pkg', version: '1.2.0' }
+  const outcome = await runStep(manager, step, () => {}, undefined, undefined, {
+    async requirementOf() {
+      bundle.version = '1.10.0'
+      return undefined
+    },
+  })
+
+  assert.deepEqual(calls, { install: [], remove: [], enable: [] })
+  assert.equal(outcome.ok, false)
+  assert.equal(outcome.message, 'stale-upgrade')
+  assert.equal(outcome.detail, '1.10.0')
+})
+
+test('an explicit version switch can still downgrade a bundle', async () => {
+  const bundles = [{ name: 'pkg', version: '1.10.0', installed: true, enabled: true } as BundleInfo]
+  const { manager, calls } = fakeManager({ bundles })
+  const outcome = await runStep(manager, { name: 'pkg', version: '1.2.0', action: 'switch' }, () => {})
+
+  assert.equal(outcome.ok, true)
+  assert.deepEqual(calls.install.map((call) => call.spec), ['pkg@1.2.0'])
+})
+
 test('an already-installed refusal becomes remove + install under a fresh id', async () => {
   const { manager, calls } = fakeManager({
     installs: (call) =>

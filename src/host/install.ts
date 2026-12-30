@@ -18,7 +18,7 @@ import { explainLockTimeout } from './lock.ts'
 import type { BundleInfo, ChangeResult, PluginManager, StepRecord } from './manager.ts'
 import { pendingFor, readPendingBuilds } from './builds.ts'
 import { confirmDependency, dropDependency, profileDirFrom, restoreDependency } from './manifest.ts'
-import { satisfiesRange } from './version.ts'
+import { compareVersions, satisfiesRange } from './version.ts'
 
 /** Progress sink for one job. */
 export type LogSink = (message: string) => void
@@ -886,6 +886,19 @@ export async function runStep(
    * has run there is nothing left to ask.
    */
   const previous = await installedVersion(manager, step.name)
+  // The overview can age while this step waits for a compatibility check.
+  // Only a version picked from history may replace a newer installation.
+  if (step.action !== 'switch' && previous !== undefined && compareVersions(step.version, previous) < 0) {
+    log(`  ! ${spec} is older than the installed ${previous}; nothing was changed`)
+    return {
+      ...base,
+      ok: false,
+      application: 'failed',
+      stage: 'install',
+      message: 'stale-upgrade',
+      detail: previous,
+    }
+  }
   try {
     result = await manager.installBundle(spec, { ...options, ...approval, requestId })
   } catch (error) {
