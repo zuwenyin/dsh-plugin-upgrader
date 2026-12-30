@@ -203,6 +203,9 @@ export function Tab(props: TabProps): unknown {
           text: failures
             .map((failure) => {
               const code = failure.message ?? 'error'
+              if (code === 'stale-upgrade' && failure.detail !== undefined) {
+                return t('staleUpgrade', failure.name, failure.detail)
+              }
               return failure.detail === undefined
                 ? `${failure.name}: ${code}`
                 : `${failure.name}: ${failure.detail} (${code})`
